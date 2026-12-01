@@ -56,6 +56,22 @@ export const updateMaterialSchema = z.object({
     .transform((v) => (!v || v.trim() === '' ? undefined : v.trim())),
 });
 
+const optionalVnPhoneSchema = z
+  .string()
+  .optional()
+  .nullable()
+  .or(z.literal(''))
+  .transform((v) => (!v || v.trim() === '' ? undefined : v.trim()))
+  .refine((v) => v === undefined || v.length <= 10, {
+    message: 'Số điện thoại không được dài hơn 10 ký tự (SĐT ở Việt Nam chỉ dài 10 số)',
+  })
+  .refine((v) => v === undefined || /^[0-9]+$/.test(v), {
+    message: 'Số điện thoại chỉ được chứa chữ số (0-9)',
+  })
+  .refine((v) => v === undefined || (v.length === 10 && v.startsWith('0')), {
+    message: 'Số điện thoại Việt Nam phải có đủ 10 chữ số và bắt đầu bằng số 0',
+  });
+
 // 3. Nhà cung cấp
 export const createSupplierSchema = z.object({
   code: z
@@ -65,12 +81,7 @@ export const createSupplierSchema = z.object({
     .or(z.literal(''))
     .transform((v) => (!v || v.trim() === '' ? undefined : v.trim().toUpperCase())),
   name: z.string().min(1, 'Tên nhà cung cấp không được để trống'),
-  phone: z
-    .string()
-    .optional()
-    .nullable()
-    .or(z.literal(''))
-    .transform((v) => (!v || v.trim() === '' ? undefined : v.trim())),
+  phone: optionalVnPhoneSchema,
   address: z
     .string()
     .optional()
@@ -87,12 +98,7 @@ export const createSupplierSchema = z.object({
 
 export const updateSupplierSchema = z.object({
   name: z.string().min(1, 'Tên nhà cung cấp không được để trống').optional(),
-  phone: z
-    .string()
-    .optional()
-    .nullable()
-    .or(z.literal(''))
-    .transform((v) => (!v || v.trim() === '' ? undefined : v.trim())),
+  phone: optionalVnPhoneSchema,
   address: z
     .string()
     .optional()

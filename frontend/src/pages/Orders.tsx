@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { formatCurrency, formatDateTime } from '../utils/format';
+import { formatCurrency, formatDateTime, validateVnPhone } from '../utils/format';
 import { useAuth } from '../contexts/AuthContext';
 import {
   ShoppingBag,
@@ -105,6 +105,8 @@ export function OrdersPage() {
     customerId: '',
     expectedDeliveryDate: '',
     deliveryAddress: '',
+    discountType: 'AMOUNT' as 'AMOUNT' | 'PERCENT',
+    discountValue: 0,
     discountAmount: 0,
     shippingFeeCollected: 0,
     depositAmount: 0,
@@ -230,6 +232,8 @@ export function OrdersPage() {
       customerId: customers[0]?.id || '',
       expectedDeliveryDate: '',
       deliveryAddress: '',
+      discountType: 'AMOUNT',
+      discountValue: 0,
       discountAmount: 0,
       shippingFeeCollected: 0,
       depositAmount: 0,
@@ -322,13 +326,25 @@ export function OrdersPage() {
     );
   };
 
+  const calculateFormDiscount = () => {
+    const subtotal = calculateFormSubtotal();
+    if (createForm.discountType === 'PERCENT') {
+      const pct = Math.max(0, Math.min(100, Number(createForm.discountValue || 0)));
+      return Math.round((subtotal * pct) / 100);
+    }
+    return Math.max(0, Number(createForm.discountValue || 0));
+  };
+
   const calculateFormTotal = () => {
     return (
       calculateFormSubtotal() -
-      (createForm.discountAmount || 0) +
+      calculateFormDiscount() +
       (createForm.shippingFeeCollected || 0)
     );
   };
+
+  const newCustomerPhoneError =
+    isNewCustomer && newCustomer.phone.trim() ? validateVnPhone(newCustomer.phone, true) : null;
 
   const handleSubmitCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -339,8 +355,9 @@ export function OrdersPage() {
         setFormError('Vui lòng nhập họ tên khách hàng');
         return;
       }
-      if (!newCustomer.phone.trim()) {
-        setFormError('Vui lòng nhập số điện thoại khách hàng');
+      const phoneErr = validateVnPhone(newCustomer.phone, true);
+      if (phoneErr) {
+        setFormError(phoneErr);
         return;
       }
     } else {
@@ -355,6 +372,28 @@ export function OrdersPage() {
       return;
     }
 
+    const subtotal = calculateFormSubtotal();
+    if (createForm.discountType === 'PERCENT' && (createForm.discountValue < 0 || createForm.discountValue > 100)) {
+      setFormError('Phần trăm giảm giá phải nằm trong khoảng từ 0% đến 100%');
+      return;
+    }
+
+    const computedDiscount = calculateFormDiscount();
+    if (computedDiscount > subtotal) {
+      setFormError(
+        `Số tiền giảm giá (${formatCurrency(computedDiscount)}) không được vượt quá tiền hàng (${formatCurrency(subtotal)})`
+      );
+      return;
+    }
+
+    const totalAmount = calculateFormTotal();
+    if (Number(createForm.depositAmount || 0) > totalAmount) {
+      setFormError(
+        `Tiền cọc không hợp lệ: Số tiền cọc (${formatCurrency(createForm.depositAmount)}) không được lớn hơn tổng giá trị đơn hàng (${formatCurrency(totalAmount)})`
+      );
+      return;
+    }
+
     const payload: any = {
       expectedDeliveryDate: createForm.expectedDeliveryDate || undefined,
       deliveryAddress: createForm.deliveryAddress || undefined,
@@ -364,7 +403,9 @@ export function OrdersPage() {
         unitPrice: Number(it.unitPrice),
         discount: Number(it.discount || 0),
       })),
-      discountAmount: Number(createForm.discountAmount || 0),
+      discountType: createForm.discountType,
+      discountValue: Number(createForm.discountValue || 0),
+      discountAmount: computedDiscount,
       shippingFeeCollected: Number(createForm.shippingFeeCollected || 0),
       depositAmount: Number(createForm.depositAmount || 0),
       depositPaymentMethod: createForm.depositPaymentMethod,
@@ -704,30 +745,44 @@ export function OrdersPage() {
                 </div>
 
                 {isNewCustomer ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <input
-                      type="text"
-                      placeholder="Họ tên khách *"
-                      value={newCustomer.fullName}
-                      onChange={(e) => setNewCustomer({ ...newCustomer, fullName: e.target.value })}
-                      className="px-3 py-2 bg-white border border-sage-300 rounded-xl text-xs focus:ring-1 focus:ring-sage-500"
-                      required
-                    />
-                    <input
-                      type="tel"
-                      placeholder="Số điện thoại *"
-                      value={newCustomer.phone}
-                      onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
-                      className="px-3 py-2 bg-white border border-sage-300 rounded-xl text-xs font-mono focus:ring-1 focus:ring-sage-500"
-                      required
-                    />
-                    <input
-                      type="text"
-                      placeholder="Địa chỉ giao hoa"
-                      value={newCustomer.address}
-                      onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })}
-                      className="px-3 py-2 bg-white border border-sage-300 rounded-xl text-xs focus:ring-1 focus:ring-sage-500"
-                    />
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <input
+                        type="text"
+                        placeholder="Họ tên khách *"
+                        value={newCustomer.fullName}
+                        onChange={(e) => setNewCustomer({ ...newCustomer, fullName: e.target.value })}
+                        className="px-3 py-2 bg-white border border-sage-300 rounded-xl text-xs focus:ring-1 focus:ring-sage-500"
+                        required
+                      />
+                      <div>
+                        <input
+                          type="tel"
+                          placeholder="Số điện thoại (10 số) *"
+                          value={newCustomer.phone}
+                          onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })}
+                          className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-mono focus:ring-1 ${
+                            newCustomerPhoneError
+                              ? 'border-rose-500 ring-1 ring-rose-400 text-rose-700 focus:ring-rose-500'
+                              : 'border-sage-300 focus:ring-sage-500'
+                          }`}
+                          required
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Địa chỉ giao hoa"
+                        value={newCustomer.address}
+                        onChange={(e) => setNewCustomer({ ...newCustomer, address: e.target.value })}
+                        className="px-3 py-2 bg-white border border-sage-300 rounded-xl text-xs focus:ring-1 focus:ring-sage-500"
+                      />
+                    </div>
+                    {newCustomerPhoneError && (
+                      <div className="text-[11px] text-rose-600 font-medium flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                        <span>{newCustomerPhoneError}</span>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <select
@@ -877,58 +932,164 @@ export function OrdersPage() {
               </div>
 
               {/* Pricing, Discount, Shipping */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-cream-50 rounded-2xl border border-sage-200">
-                <div>
-                  <label className="block text-xs font-semibold text-forest-700 mb-1">
-                    Giảm giá đơn hàng (VNĐ)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    value={createForm.discountAmount}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, discountAmount: Number(e.target.value) })
-                    }
-                    className="w-full px-2.5 py-1.5 bg-white border border-sage-300 rounded-xl text-xs text-right font-medium"
-                  />
-                </div>
+              {(() => {
+                const subtotal = calculateFormSubtotal();
+                const computedDiscount = calculateFormDiscount();
+                const totalAmount = calculateFormTotal();
+                const isDiscountOver =
+                  (createForm.discountType === 'PERCENT' && createForm.discountValue > 100) ||
+                  computedDiscount > subtotal;
+                const isDepositOver = createForm.depositAmount > totalAmount;
 
-                <div>
-                  <label className="block text-xs font-semibold text-forest-700 mb-1">
-                    Phí ship thu từ khách (VNĐ)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    value={createForm.shippingFeeCollected}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, shippingFeeCollected: Number(e.target.value) })
-                    }
-                    className="w-full px-2.5 py-1.5 bg-white border border-sage-300 rounded-xl text-xs text-right font-medium"
-                  />
-                </div>
+                return (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-cream-50 rounded-2xl border border-sage-200">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-forest-700">
+                          Giảm giá đơn hàng
+                        </label>
+                        <div className="inline-flex rounded-lg bg-sage-200/70 p-0.5 text-[10px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCreateForm({
+                                ...createForm,
+                                discountType: 'AMOUNT',
+                                discountValue: computedDiscount,
+                              })
+                            }
+                            className={`px-1.5 py-0.5 rounded-md transition ${
+                              createForm.discountType === 'AMOUNT'
+                                ? 'bg-white text-forest-900 shadow-sm'
+                                : 'text-forest-600 hover:text-forest-900'
+                            }`}
+                          >
+                            VNĐ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCreateForm({
+                                ...createForm,
+                                discountType: 'PERCENT',
+                                discountValue:
+                                  subtotal > 0
+                                    ? Math.min(100, Math.round((computedDiscount / subtotal) * 100))
+                                    : 0,
+                              })
+                            }
+                            className={`px-1.5 py-0.5 rounded-md transition ${
+                              createForm.discountType === 'PERCENT'
+                                ? 'bg-white text-forest-900 shadow-sm'
+                                : 'text-forest-600 hover:text-forest-900'
+                            }`}
+                          >
+                            %
+                          </button>
+                        </div>
+                      </div>
+                      <div className="relative">
+                        <input
+                          type="number"
+                          min="0"
+                          max={createForm.discountType === 'PERCENT' ? 100 : undefined}
+                          step={createForm.discountType === 'PERCENT' ? 1 : 1000}
+                          value={createForm.discountValue}
+                          onChange={(e) =>
+                            setCreateForm({
+                              ...createForm,
+                              discountValue: Math.max(0, Number(e.target.value)),
+                            })
+                          }
+                          className={`w-full px-2.5 py-1.5 bg-white border rounded-xl text-xs text-right font-medium ${
+                            createForm.discountType === 'PERCENT' ? 'pr-6' : ''
+                          } ${isDiscountOver ? 'border-rose-500 text-rose-700' : 'border-sage-300'}`}
+                        />
+                        {createForm.discountType === 'PERCENT' && (
+                          <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-forest-500">
+                            %
+                          </span>
+                        )}
+                      </div>
+                      {createForm.discountType === 'PERCENT' && createForm.discountValue > 0 && !isDiscountOver && (
+                        <div className="text-[10px] text-sage-700 font-medium mt-1 text-right">
+                          Quy đổi: -{formatCurrency(computedDiscount)}
+                        </div>
+                      )}
+                      {isDiscountOver && (
+                        <div className="text-[10px] text-rose-600 font-semibold mt-1">
+                          {createForm.discountType === 'PERCENT'
+                            ? 'Không được vượt quá 100%'
+                            : 'Không được lớn hơn tiền hàng'}
+                        </div>
+                      )}
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-forest-700 mb-1">
-                    Tiền cọc thu ngay (VNĐ)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1000"
-                    value={createForm.depositAmount}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, depositAmount: Number(e.target.value) })
-                    }
-                    className="w-full px-2.5 py-1.5 bg-white border border-sage-300 rounded-xl text-xs text-right font-bold text-emerald-700"
-                  />
-                </div>
-              </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-forest-700 mb-1">
+                        Phí ship thu từ khách (VNĐ)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        value={createForm.shippingFeeCollected}
+                        onChange={(e) =>
+                          setCreateForm({
+                            ...createForm,
+                            shippingFeeCollected: Math.max(0, Number(e.target.value)),
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 bg-white border border-sage-300 rounded-xl text-xs text-right font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-forest-700">
+                          Tiền cọc thu ngay (VNĐ)
+                        </label>
+                        {totalAmount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCreateForm({ ...createForm, depositAmount: totalAmount })
+                            }
+                            className="text-[10px] font-semibold text-sage-700 hover:text-sage-900 underline"
+                          >
+                            Thu đủ
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        value={createForm.depositAmount}
+                        onChange={(e) =>
+                          setCreateForm({
+                            ...createForm,
+                            depositAmount: Math.max(0, Number(e.target.value)),
+                          })
+                        }
+                        className={`w-full px-2.5 py-1.5 bg-white border rounded-xl text-xs text-right font-bold ${
+                          isDepositOver
+                            ? 'border-rose-500 ring-1 ring-rose-400 text-rose-700'
+                            : 'border-sage-300 text-emerald-700'
+                        }`}
+                      />
+                      {isDepositOver && (
+                        <div className="text-[10px] text-rose-600 font-semibold mt-1">
+                          ⚠️ Tiền cọc không hợp lệ (đang lớn hơn tổng đơn {formatCurrency(totalAmount)})
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Deposit Method & MTO Toggle */}
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 {createForm.depositAmount > 0 && (
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-forest-600 font-semibold">Hình thức thu cọc:</span>
@@ -948,29 +1109,39 @@ export function OrdersPage() {
                   </div>
                 )}
 
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="mtoToggle"
-                    checked={createForm.createMtoProduction}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, createMtoProduction: e.target.checked })
-                    }
-                    className="w-4 h-4 text-sage-600 rounded"
-                  />
-                  <label htmlFor="mtoToggle" className="text-xs text-forest-800 cursor-pointer">
-                    Tự động tạo Lệnh Sản Xuất theo đơn (Make to Order)
-                  </label>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="mtoToggle"
+                      checked={createForm.createMtoProduction}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, createMtoProduction: e.target.checked })
+                      }
+                      className="w-4 h-4 text-sage-600 rounded"
+                    />
+                    <label htmlFor="mtoToggle" className="text-xs font-semibold text-forest-800 cursor-pointer">
+                      Tự động tạo Lệnh Sản Xuất theo đơn (Make to Order)
+                    </label>
+                  </div>
+                  <p className="text-[10px] text-forest-500 pl-6">
+                    Khi kho không đủ hoa sẵn, hệ thống giữ phần có sẵn và tự tạo lệnh để thợ cắm đúng phần còn thiếu.
+                  </p>
                 </div>
               </div>
 
               {/* Total Summary */}
-              <div className="p-4 bg-sage-50 rounded-2xl border border-sage-300 flex items-center justify-between text-sm">
+              <div className="p-4 bg-sage-50 rounded-2xl border border-sage-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
                 <div>
                   <span className="text-forest-600">Tổng thanh toán: </span>
                   <span className="text-xl font-bold text-forest-900">
                     {formatCurrency(calculateFormTotal())}
                   </span>
+                  {calculateFormDiscount() > 0 && (
+                    <span className="ml-2 text-xs text-sage-700 font-medium">
+                      (Đã giảm {formatCurrency(calculateFormDiscount())})
+                    </span>
+                  )}
                 </div>
                 {createForm.depositAmount > 0 && (
                   <div className="text-xs text-forest-600">

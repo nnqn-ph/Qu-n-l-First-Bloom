@@ -407,6 +407,20 @@ export class ProductsService {
   }
 
   async createProduct(dto: CreateProductDto, userId: string) {
+    // 0. Kiểm tra bắt buộc công thức BOM nếu được yêu cầu (mặc định true)
+    const hasRecipeItems = Array.isArray(dto.recipeItems) && dto.recipeItems.length > 0;
+    if (dto.requireBom !== false && !hasRecipeItems) {
+      throw new Error(
+        'Không thể tạo sản phẩm mới khi chưa nhập công thức định mức (BOM). Vui lòng thêm ít nhất 1 nguyên vật liệu hoặc bán thành phẩm để hệ thống xác định giá vốn.'
+      );
+    }
+
+    // Tính toán giá vốn ước tính từ BOM trước khi mở transaction
+    let bomCostResult: Awaited<ReturnType<ProductsService['computeItemsCost']>> | null = null;
+    if (hasRecipeItems && dto.recipeItems) {
+      bomCostResult = await this.computeItemsCost(dto.recipeItems);
+    }
+
     // 1. Tự động sinh mã SKU nếu không truyền hoặc để trống
     let sku = dto.sku?.trim();
     if (!sku) {
@@ -474,9 +488,37 @@ export class ProductsService {
           productId: product.id,
           actualQuantity: 0,
           reservedQuantity: 0,
-          avgCost: 0,
+          avgCost: bomCostResult ? bomCostResult.totalExpectedCost : 0,
         },
       });
+
+      let createdRecipe: any = null;
+      if (bomCostResult) {
+        createdRecipe = await tx.recipe.create({
+          data: {
+            productId: product.id,
+            version: 1,
+            name: dto.recipeName?.trim() || `Công thức chuẩn ${product.name}`,
+            expectedCost: bomCostResult.totalExpectedCost,
+            isActive: true,
+            createdById: userId,
+          },
+        });
+
+        for (const calcItem of bomCostResult.calculatedItems) {
+          await tx.recipeItem.create({
+            data: {
+              recipeId: createdRecipe.id,
+              itemType: calcItem.itemType,
+              materialId: calcItem.materialId || null,
+              subProductId: calcItem.subProductId || null,
+              quantity: calcItem.quantity,
+              lossRate: calcItem.lossRate,
+              snapshotCost: calcItem.unitCost,
+            },
+          });
+        }
+      }
 
       await tx.auditLog.create({
         data: {
@@ -489,11 +531,12 @@ export class ProductsService {
             name: product.name,
             type: product.type,
             sellingPrice: product.sellingPrice,
+            expectedCost: bomCostResult ? bomCostResult.totalExpectedCost : 0,
           },
         },
       });
 
-      return { product, inventory };
+      return { product, inventory, createdRecipe };
     });
 
     broadcastSyncEvent(WsEvent.PRODUCT_UPDATED, {
@@ -503,15 +546,38 @@ export class ProductsService {
       data: { productId: result.product.id, sku: result.product.sku },
     });
 
+    if (result.createdRecipe) {
+      broadcastSyncEvent(WsEvent.RECIPE_UPDATED, {
+        entity: 'RECIPE',
+        action: 'CREATED',
+        timestamp: new Date().toISOString(),
+        data: { recipeId: result.createdRecipe.id, productId: result.product.id },
+      });
+    }
+
+    const sellingPrice = Number(result.product.sellingPrice);
+    const expectedCost = result.createdRecipe ? Number(result.createdRecipe.expectedCost) : 0;
+    const grossMargin = sellingPrice > 0 ? ((sellingPrice - expectedCost) / sellingPrice) * 100 : 0;
+
     return {
       ...result.product,
-      sellingPrice: Number(result.product.sellingPrice),
+      sellingPrice,
       inventory: {
         actualQuantity: 0,
         reservedQuantity: 0,
         availableQuantity: 0,
-        avgCost: 0,
+        avgCost: expectedCost,
       },
+      activeRecipe: result.createdRecipe
+        ? {
+            id: result.createdRecipe.id,
+            version: result.createdRecipe.version,
+            name: result.createdRecipe.name,
+            expectedCost,
+            itemsCount: bomCostResult?.calculatedItems.length || 0,
+            grossMarginPercent: Number(grossMargin.toFixed(1)),
+          }
+        : null,
     };
   }
 

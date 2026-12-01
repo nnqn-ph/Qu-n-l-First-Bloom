@@ -14,9 +14,11 @@ import {
   Edit3,
   Trash2,
   AlertCircle,
+  AlertTriangle,
   X,
   FileSpreadsheet,
   TrendingUp,
+  TrendingDown,
   Package,
 } from 'lucide-react';
 
@@ -25,6 +27,23 @@ interface ProductCategory {
   code: string;
   name: string;
   _count?: { products: number };
+}
+
+interface MaterialOption {
+  id: string;
+  sku: string;
+  name: string;
+  unit: string;
+  defaultPrice: number;
+  inventory?: { avgCost: number; quantity: number };
+}
+
+interface BomItemDraft {
+  itemType: 'MATERIAL' | 'SUB_PRODUCT';
+  materialId?: string;
+  subProductId?: string;
+  quantity: number;
+  lossRate: number;
 }
 
 interface ProductItem {
@@ -84,6 +103,9 @@ export function ProductsPage() {
     isActive: true,
   });
 
+  // Inline BOM state when creating a new product
+  const [bomItems, setBomItems] = useState<BomItemDraft[]>([]);
+
   // Category Form state
   const [newCatName, setNewCatName] = useState('');
 
@@ -111,16 +133,26 @@ export function ProductsPage() {
     },
   });
 
+  const { data: materials = [] } = useQuery<MaterialOption[]>({
+    queryKey: ['materials'],
+    queryFn: async () => {
+      const res = await api.get('/materials');
+      return res.data.data;
+    },
+    enabled: isAdmin,
+  });
+
   // ==========================================
   // MUTATIONS
   // ==========================================
 
   const createProductMutation = useMutation({
-    mutationFn: async (payload: typeof productForm) => {
+    mutationFn: async (payload: any) => {
       return api.post('/products', payload);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['recipes'] });
       setIsProductModalOpen(false);
       resetProductForm();
     },
@@ -130,11 +162,12 @@ export function ProductsPage() {
   });
 
   const updateProductMutation = useMutation({
-    mutationFn: async ({ id, payload }: { id: string; payload: typeof productForm }) => {
+    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
       return api.patch(`/products/${id}`, payload);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['recipes'] });
       setIsProductModalOpen(false);
       resetProductForm();
     },
@@ -192,6 +225,11 @@ export function ProductsPage() {
       description: '',
       isActive: true,
     });
+    setBomItems(
+      materials.length > 0
+        ? [{ itemType: 'MATERIAL', materialId: materials[0].id, quantity: 1, lossRate: 0 }]
+        : []
+    );
     setEditingProduct(null);
     setFormError(null);
   };
@@ -220,6 +258,57 @@ export function ProductsPage() {
     setIsProductModalOpen(true);
   };
 
+  const handleAddBomRow = (itemType: 'MATERIAL' | 'SUB_PRODUCT') => {
+    if (itemType === 'MATERIAL') {
+      setBomItems((prev) => [
+        ...prev,
+        { itemType: 'MATERIAL', materialId: materials[0]?.id || '', quantity: 1, lossRate: 0 },
+      ]);
+    } else {
+      const subProd = products.find((p) => p.type === 'INTERMEDIATE');
+      setBomItems((prev) => [
+        ...prev,
+        { itemType: 'SUB_PRODUCT', subProductId: subProd?.id || '', quantity: 1, lossRate: 0 },
+      ]);
+    }
+  };
+
+  const handleRemoveBomRow = (index: number) => {
+    setBomItems((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleBomFieldChange = (index: number, field: keyof BomItemDraft, value: any) => {
+    setBomItems((prev) => {
+      const copy = [...prev];
+      copy[index] = { ...copy[index], [field]: value };
+      return copy;
+    });
+  };
+
+  const getBomItemUnitCost = (it: BomItemDraft): number => {
+    if (it.itemType === 'MATERIAL' && it.materialId) {
+      const mat = materials.find((m) => m.id === it.materialId);
+      if (!mat) return 0;
+      const avg = mat.inventory?.avgCost || 0;
+      return avg > 0 ? avg : mat.defaultPrice || 0;
+    }
+    if (it.itemType === 'SUB_PRODUCT' && it.subProductId) {
+      const sub = products.find((p) => p.id === it.subProductId);
+      if (!sub) return 0;
+      if (sub.activeRecipe && sub.activeRecipe.expectedCost > 0) return sub.activeRecipe.expectedCost;
+      if (sub.inventory?.avgCost && sub.inventory.avgCost > 0) return sub.inventory.avgCost;
+      return sub.sellingPrice || 0;
+    }
+    return 0;
+  };
+
+  const estimatedNewProductCost = bomItems.reduce((sum, it) => {
+    const qty = Math.max(0, Number(it.quantity) || 0);
+    const loss = Math.max(0, Number(it.lossRate) || 0);
+    const effectiveQty = qty * (1 + loss / 100);
+    return sum + effectiveQty * getBomItemUnitCost(it);
+  }, 0);
+
   const handleSubmitProduct = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -241,6 +330,28 @@ export function ProductsPage() {
     if (editingProduct) {
       updateProductMutation.mutate({ id: editingProduct.id, payload });
     } else {
+      const validBomItems = bomItems.filter((it) =>
+        it.itemType === 'MATERIAL'
+          ? !!it.materialId && Number(it.quantity) > 0
+          : !!it.subProductId && Number(it.quantity) > 0
+      );
+
+      if (validBomItems.length === 0) {
+        setFormError(
+          'Vui lòng nhập ít nhất 1 thành phần vào Công thức định mức (BOM) để xác định giá vốn sản phẩm trước khi tạo mới.'
+        );
+        return;
+      }
+
+      payload.requireBom = true;
+      payload.recipeItems = validBomItems.map((it) => ({
+        itemType: it.itemType,
+        materialId: it.itemType === 'MATERIAL' ? it.materialId : undefined,
+        subProductId: it.itemType === 'SUB_PRODUCT' ? it.subProductId : undefined,
+        quantity: Number(it.quantity),
+        lossRate: Number(it.lossRate || 0),
+      }));
+
       createProductMutation.mutate(payload);
     }
   };
@@ -250,6 +361,9 @@ export function ProductsPage() {
   const finishedCount = products.filter((p) => p.type === 'FINISHED').length;
   const intermediateCount = products.filter((p) => p.type === 'INTERMEDIATE').length;
   const missingRecipeCount = products.filter((p) => !p.activeRecipe).length;
+  const lossProductsCount = products.filter(
+    (p) => p.activeRecipe && p.sellingPrice < p.activeRecipe.expectedCost
+  ).length;
 
   return (
     <div className="space-y-6">
@@ -318,13 +432,25 @@ export function ProductsPage() {
           <div className="text-xs text-forest-500 mt-1">Cành hoa lẻ, phụ kiện uốn sẵn</div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-sage-200 shadow-sm">
+        <div
+          className={`p-5 rounded-2xl border shadow-sm ${
+            lossProductsCount > 0 || missingRecipeCount > 0
+              ? 'bg-rose-50/70 border-rose-300'
+              : 'bg-white border-sage-200'
+          }`}
+        >
           <div className="flex items-center justify-between text-forest-500 mb-2">
-            <span className="text-xs font-semibold uppercase tracking-wider">Chưa có công thức</span>
-            <FileSpreadsheet className="w-5 h-5 text-rose-500" />
+            <span className="text-xs font-semibold uppercase tracking-wider">Cảnh báo giá & BOM</span>
+            <AlertTriangle className="w-5 h-5 text-rose-500" />
           </div>
-          <div className="text-2xl font-bold text-rose-600">{missingRecipeCount}</div>
-          <div className="text-xs text-forest-500 mt-1">Cần cấu hình định mức BOM</div>
+          <div className="text-2xl font-bold text-rose-600">
+            {lossProductsCount > 0 ? `${lossProductsCount} lỗ vốn` : `${missingRecipeCount} thiếu BOM`}
+          </div>
+          <div className="text-xs text-rose-700/80 mt-1">
+            {lossProductsCount > 0
+              ? `Giá bán < Giá vốn (${missingRecipeCount} chưa có BOM)`
+              : 'Sản phẩm cần cấu hình định mức BOM'}
+          </div>
         </div>
       </div>
 
@@ -427,8 +553,17 @@ export function ProductsPage() {
                 </tr>
               ) : (
                 products.map((p) => {
+                  const isSellingBelowCost =
+                    !!p.activeRecipe && p.sellingPrice < p.activeRecipe.expectedCost;
                   return (
-                    <tr key={p.id} className="hover:bg-cream-50/70 transition">
+                    <tr
+                      key={p.id}
+                      className={`transition ${
+                        isSellingBelowCost
+                          ? 'bg-rose-50/70 hover:bg-rose-100/60'
+                          : 'hover:bg-cream-50/70'
+                      }`}
+                    >
                       {/* Product Name & SKU */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
@@ -467,8 +602,19 @@ export function ProductsPage() {
                       </td>
 
                       {/* Selling Price */}
-                      <td className="py-3.5 px-4 text-right font-medium text-forest-900">
-                        {formatCurrency(p.sellingPrice)}
+                      <td className="py-3.5 px-4 text-right">
+                        <div
+                          className={`font-semibold ${
+                            isSellingBelowCost ? 'text-rose-600' : 'text-forest-900'
+                          }`}
+                        >
+                          {formatCurrency(p.sellingPrice)}
+                        </div>
+                        {isSellingBelowCost && (
+                          <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold border border-rose-300">
+                            <AlertTriangle className="w-3 h-3" /> Giá bán &lt; Giá vốn
+                          </span>
+                        )}
                       </td>
 
                       {/* Inventory Count */}
@@ -502,7 +648,9 @@ export function ProductsPage() {
                               </div>
                             </div>
                           ) : (
-                            <span className="text-xs text-rose-500 italic">Chưa có BOM</span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-xs font-semibold">
+                              <AlertCircle className="w-3 h-3" /> Chưa có BOM
+                            </span>
                           )}
                         </td>
                       )}
@@ -511,10 +659,22 @@ export function ProductsPage() {
                       {isAdmin && (
                         <td className="py-3.5 px-4 text-right">
                           {p.activeRecipe && p.activeRecipe.expectedCost > 0 ? (
-                            <div className="inline-flex items-center gap-1 text-emerald-700 font-bold">
-                              <TrendingUp className="w-3.5 h-3.5" />
-                              {p.activeRecipe.grossMarginPercent}%
-                            </div>
+                            isSellingBelowCost ? (
+                              <div className="inline-flex flex-col items-end">
+                                <span className="inline-flex items-center gap-1 text-rose-600 font-bold">
+                                  <TrendingDown className="w-3.5 h-3.5" />
+                                  {p.activeRecipe.grossMarginPercent}%
+                                </span>
+                                <span className="text-[10px] text-rose-600 font-semibold">
+                                  Lỗ {formatCurrency(p.activeRecipe.expectedCost - p.sellingPrice)}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1 text-emerald-700 font-bold">
+                                <TrendingUp className="w-3.5 h-3.5" />
+                                {p.activeRecipe.grossMarginPercent}%
+                              </div>
+                            )
                           ) : (
                             <span className="text-xs text-forest-400">-</span>
                           )}
@@ -588,7 +748,7 @@ export function ProductsPage() {
       {/* ========================================== */}
       {isProductModalOpen && (
         <div className="fixed inset-0 bg-forest-950/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl border border-sage-200 shadow-xl w-full max-w-xl max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-3xl border border-sage-200 shadow-xl w-full max-w-2xl max-h-[92vh] overflow-y-auto">
             <div className="p-6 border-b border-sage-200 flex items-center justify-between sticky top-0 bg-white z-10">
               <div className="flex items-center gap-2">
                 <Flower2 className="w-5 h-5 text-sage-600" />
@@ -719,13 +879,254 @@ export function ProductsPage() {
                 </div>
               </div>
 
+              {/* Công thức định mức BOM (BẮT BUỘC khi thêm sản phẩm mới) */}
+              {!editingProduct ? (
+                <div className="p-4 bg-cream-50 rounded-2xl border border-sage-200 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold uppercase text-forest-800 flex items-center gap-1.5">
+                        <FileSpreadsheet className="w-4 h-4 text-sage-600" />
+                        <span>
+                          Công thức định mức BOM (Bắt buộc) <span className="text-rose-500">*</span>
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-forest-500">
+                        Nhập nguyên liệu / bán thành phẩm cấu thành để hệ thống tính ngay giá vốn & đối chiếu giá bán.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAddBomRow('MATERIAL')}
+                        disabled={materials.length === 0}
+                        className="px-2.5 py-1 bg-sage-100 hover:bg-sage-200 text-sage-800 rounded-lg text-xs font-semibold flex items-center gap-1 transition disabled:opacity-40"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Nguyên liệu
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddBomRow('SUB_PRODUCT')}
+                        disabled={products.filter((p) => p.type === 'INTERMEDIATE').length === 0}
+                        className="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded-lg text-xs font-semibold flex items-center gap-1 transition disabled:opacity-40"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Bán TP
+                      </button>
+                    </div>
+                  </div>
+
+                  {materials.length === 0 && products.filter((p) => p.type === 'INTERMEDIATE').length === 0 ? (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 flex items-center justify-between gap-2">
+                      <span>
+                        ⚠️ Hệ thống chưa có Nguyên vật liệu nào! Vui lòng thêm nguyên liệu trước để lập công thức BOM cho sản phẩm mới.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProductModalOpen(false);
+                          navigate('/materials');
+                        }}
+                        className="px-3 py-1 bg-rose-600 text-white rounded-lg font-semibold whitespace-nowrap"
+                      >
+                        Đi thêm NVL
+                      </button>
+                    </div>
+                  ) : bomItems.length === 0 ? (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+                      Chưa có thành phần nào trong công thức BOM. Bấm <strong>+ Nguyên liệu</strong> ở trên để thêm.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                      {bomItems.map((it, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2.5 bg-white rounded-xl border border-sage-200 flex flex-col sm:flex-row items-center gap-2 text-xs"
+                        >
+                          <div className="flex-1 w-full sm:w-auto">
+                            {it.itemType === 'MATERIAL' ? (
+                              <select
+                                value={it.materialId || ''}
+                                onChange={(e) => handleBomFieldChange(idx, 'materialId', e.target.value)}
+                                className="w-full px-2.5 py-1.5 bg-cream-50 border border-sage-200 rounded-lg text-xs"
+                                required
+                              >
+                                <option value="" disabled>
+                                  -- Chọn nguyên vật liệu --
+                                </option>
+                                {materials.map((m) => {
+                                  const unitCost =
+                                    m.inventory?.avgCost && m.inventory.avgCost > 0
+                                      ? m.inventory.avgCost
+                                      : m.defaultPrice;
+                                  return (
+                                    <option key={m.id} value={m.id}>
+                                      {m.name} ({m.unit}) - Vốn: {formatCurrency(unitCost)}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            ) : (
+                              <select
+                                value={it.subProductId || ''}
+                                onChange={(e) => handleBomFieldChange(idx, 'subProductId', e.target.value)}
+                                className="w-full px-2.5 py-1.5 bg-cream-50 border border-sage-200 rounded-lg text-xs"
+                                required
+                              >
+                                <option value="" disabled>
+                                  -- Chọn bán thành phẩm --
+                                </option>
+                                {products
+                                  .filter((p) => p.type === 'INTERMEDIATE')
+                                  .map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name} - Vốn: {formatCurrency(p.activeRecipe?.expectedCost || p.sellingPrice)}
+                                    </option>
+                                  ))}
+                              </select>
+                            )}
+                          </div>
+
+                          <div className="w-20">
+                            <label className="text-[10px] text-forest-500 block">Số lượng</label>
+                            <input
+                              type="number"
+                              min="0.0001"
+                              step="any"
+                              value={it.quantity}
+                              onChange={(e) =>
+                                handleBomFieldChange(idx, 'quantity', parseFloat(e.target.value) || 0)
+                              }
+                              className="w-full px-2 py-1 bg-cream-50 border border-sage-200 rounded-lg text-right font-semibold"
+                              required
+                            />
+                          </div>
+
+                          <div className="w-16">
+                            <label className="text-[10px] text-forest-500 block">Hao hụt %</label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="1"
+                              value={it.lossRate}
+                              onChange={(e) =>
+                                handleBomFieldChange(idx, 'lossRate', parseFloat(e.target.value) || 0)
+                              }
+                              className="w-full px-2 py-1 bg-cream-50 border border-sage-200 rounded-lg text-right"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveBomRow(idx)}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
+                            title="Xóa dòng"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Dự toán giá vốn & Cảnh báo đỏ khi Giá bán < Giá vốn */}
+                  {bomItems.length > 0 && (
+                    <div
+                      className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                        estimatedNewProductCost > 0 && productForm.sellingPrice < estimatedNewProductCost
+                          ? 'bg-rose-50 border-2 border-rose-500 text-rose-900'
+                          : 'bg-emerald-50/70 border-emerald-200 text-forest-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>
+                          Giá vốn BOM ước tính: <strong>{formatCurrency(estimatedNewProductCost)}</strong>
+                        </span>
+                        <span>
+                          Giá bán niêm yết: <strong>{formatCurrency(productForm.sellingPrice)}</strong>
+                        </span>
+                      </div>
+                      {estimatedNewProductCost > 0 && productForm.sellingPrice < estimatedNewProductCost ? (
+                        <div className="font-bold text-rose-700 flex items-center gap-1.5 pt-1 border-t border-rose-200">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                          <span>
+                            CẢNH BÁO ĐỎ: Giá bán niêm yết đang NHỎ HƠN giá vốn (Lỗ{' '}
+                            {formatCurrency(estimatedNewProductCost - productForm.sellingPrice)}/sản phẩm)!
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="text-emerald-700 font-semibold">
+                          ✅ Lãi gộp dự kiến: {formatCurrency(productForm.sellingPrice - estimatedNewProductCost)}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* Khi chỉnh sửa sản phẩm: Hiển thị giá vốn BOM hiện có và cảnh báo đỏ nếu giá bán < giá vốn */
+                <div
+                  className={`p-3.5 rounded-2xl border text-xs ${
+                    editingProduct.activeRecipe
+                      ? productForm.sellingPrice < editingProduct.activeRecipe.expectedCost
+                        ? 'bg-rose-50 border-2 border-rose-500 text-rose-900'
+                        : 'bg-sage-50 border-sage-200 text-forest-800'
+                      : 'bg-rose-50 border-rose-300 text-rose-800'
+                  }`}
+                >
+                  {editingProduct.activeRecipe ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <span>
+                          Giá vốn BOM chuẩn ({editingProduct.activeRecipe.name}):{' '}
+                          <strong>{formatCurrency(editingProduct.activeRecipe.expectedCost)}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsProductModalOpen(false);
+                            navigate(`/recipes?productId=${editingProduct.id}`);
+                          }}
+                          className="underline font-semibold text-sage-700"
+                        >
+                          Sửa công thức BOM
+                        </button>
+                      </div>
+                      {productForm.sellingPrice < editingProduct.activeRecipe.expectedCost && (
+                        <div className="font-bold text-rose-700 flex items-center gap-1.5 pt-1">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                          <span>
+                            CẢNH BÁO ĐỎ: Giá bán niêm yết ({formatCurrency(productForm.sellingPrice)}) đang THẤP HƠN giá vốn BOM (Lỗ{' '}
+                            {formatCurrency(editingProduct.activeRecipe.expectedCost - productForm.sellingPrice)})!
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        ⚠️ Sản phẩm này chưa có công thức BOM nên chưa xác định được giá vốn!
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsProductModalOpen(false);
+                          navigate(`/recipes?productId=${editingProduct.id}`);
+                        }}
+                        className="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-semibold whitespace-nowrap"
+                      >
+                        Lập BOM ngay
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Description */}
               <div>
                 <label className="block text-xs font-semibold text-forest-700 mb-1">
                   Mô tả sản phẩm / Thành phần hoa
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   placeholder="Ghi chú về kiểu dáng, số cành hoa, loại giấy gói..."
                   value={productForm.description}
                   onChange={(e) => setProductForm({ ...productForm, description: e.target.value })}

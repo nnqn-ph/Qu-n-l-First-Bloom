@@ -55,3 +55,27 @@ export function formatQuantity(qty: number | string | undefined | null): string 
     maximumFractionDigits: 4,
   }).format(numeric);
 }
+
+/**
+ * Kiểm tra số điện thoại Việt Nam (đúng 10 chữ số, bắt đầu bằng 0)
+ * Trả về chuỗi thông báo lỗi hoặc null nếu hợp lệ.
+ */
+export function validateVnPhone(phone: string, required = true): string | null {
+  const trimmed = phone.trim();
+  if (!trimmed) {
+    return required ? 'Vui lòng nhập số điện thoại' : null;
+  }
+  if (trimmed.length > 10) {
+    return 'Số điện thoại không được dài hơn 10 ký tự (SĐT ở Việt Nam chỉ dài 10 số)';
+  }
+  if (!/^[0-9]+$/.test(trimmed)) {
+    return 'Số điện thoại chỉ được chứa chữ số (0-9)';
+  }
+  if (trimmed.length < 10) {
+    return 'Số điện thoại Việt Nam phải có đủ 10 chữ số (VD: 0912345678)';
+  }
+  if (!trimmed.startsWith('0')) {
+    return 'Số điện thoại Việt Nam phải bắt đầu bằng số 0';
+  }
+  return null;
+}

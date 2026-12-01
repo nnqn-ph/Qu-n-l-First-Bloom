@@ -5,13 +5,25 @@ import { OrderStatus, PaymentType, PaymentMethod } from '@prisma/client';
 // 1. DTO CHO KHÁCH HÀNG (CUSTOMERS)
 // ==========================================
 
+export const vnPhoneSchema = z
+  .string()
+  .trim()
+  .refine((v) => v.length <= 10, {
+    message: 'Số điện thoại không được dài hơn 10 ký tự (SĐT ở Việt Nam chỉ dài 10 số)',
+  })
+  .refine((v) => /^[0-9]+$/.test(v), {
+    message: 'Số điện thoại chỉ được chứa chữ số (0-9), không chứa khoảng trắng hay ký tự đặc biệt',
+  })
+  .refine((v) => v.length === 10, {
+    message: 'Số điện thoại Việt Nam phải có đủ 10 chữ số (VD: 0912345678)',
+  })
+  .refine((v) => v.startsWith('0'), {
+    message: 'Số điện thoại Việt Nam phải bắt đầu bằng số 0',
+  });
+
 export const createCustomerSchema = z.object({
-  fullName: z.string().min(1, 'Vui lòng nhập tên khách hàng').max(100),
-  phone: z
-    .string()
-    .min(8, 'Số điện thoại tối thiểu 8 số')
-    .max(20, 'Số điện thoại tối đa 20 số')
-    .regex(/^[0-9+() .\-]+$/, 'Số điện thoại không hợp lệ (chỉ chứa số, dấu +, -, khoảng cách, dấu chấm)'),
+  fullName: z.string().trim().min(1, 'Vui lòng nhập tên khách hàng').max(100),
+  phone: vnPhoneSchema,
   address: z
     .string()
     .max(255)
@@ -72,6 +84,8 @@ export const createOrderSchema = z
       .or(z.literal(''))
       .transform((v) => (!v || v.trim() === '' ? undefined : v.trim())),
     items: z.array(orderItemSchema).min(1, 'Đơn hàng phải có ít nhất 1 sản phẩm'),
+    discountType: z.enum(['AMOUNT', 'PERCENT']).optional().default('AMOUNT'),
+    discountValue: z.coerce.number().min(0, 'Giá trị giảm giá không được âm').optional(),
     discountAmount: z.coerce.number().min(0, 'Giảm giá đơn hàng không được âm').default(0),
     shippingFeeCollected: z.coerce.number().min(0, 'Phí ship thu khách không được âm').default(0),
     shippingCostPaid: z.coerce.number().min(0, 'Tiền ship tiệm trả không được âm').default(0),

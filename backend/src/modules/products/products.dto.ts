@@ -21,7 +21,47 @@ export type CreateProductCategoryDto = z.infer<typeof createProductCategorySchem
 export type UpdateProductCategoryDto = z.infer<typeof updateProductCategorySchema>;
 
 // ==========================================
-// 2. PRODUCT SCHEMAS
+// 2. RECIPE ITEM SCHEMA (REUSED FOR PRODUCT & RECIPE)
+// ==========================================
+
+export const recipeItemSchema = z
+  .object({
+    itemType: z.nativeEnum(RecipeItemType, {
+      errorMap: () => ({ message: 'Loại định mức phải là MATERIAL hoặc SUB_PRODUCT' }),
+    }),
+    materialId: z
+      .string()
+      .uuid()
+      .optional()
+      .or(z.literal(''))
+      .transform((v) => (!v ? undefined : v)),
+    subProductId: z
+      .string()
+      .uuid()
+      .optional()
+      .or(z.literal(''))
+      .transform((v) => (!v ? undefined : v)),
+    quantity: z.coerce.number().positive('Số lượng định mức phải lớn hơn 0'),
+    lossRate: z.coerce.number().min(0, 'Tỷ lệ hao hụt không được âm').max(100, 'Tỷ lệ hao hụt tối đa 100%').default(0),
+    notes: z.string().max(200).optional(),
+  })
+  .refine(
+    (data) => {
+      if (data.itemType === RecipeItemType.MATERIAL) {
+        return !!data.materialId && !data.subProductId;
+      }
+      if (data.itemType === RecipeItemType.SUB_PRODUCT) {
+        return !!data.subProductId && !data.materialId;
+      }
+      return false;
+    },
+    {
+      message: 'Nếu loại là MATERIAL thì phải chọn nguyên vật liệu, nếu là SUB_PRODUCT thì phải chọn bán thành phẩm',
+    }
+  );
+
+// ==========================================
+// 3. PRODUCT SCHEMAS
 // ==========================================
 
 export const createProductSchema = z.object({
@@ -59,6 +99,14 @@ export const createProductSchema = z.object({
     .or(z.literal(''))
     .transform((v) => (!v || v.trim() === '' ? undefined : v.trim())),
   isActive: z.boolean().optional().default(true),
+  requireBom: z.boolean().optional().default(true),
+  recipeName: z
+    .string()
+    .max(150)
+    .optional()
+    .or(z.literal(''))
+    .transform((v) => (!v || v.trim() === '' ? undefined : v.trim())),
+  recipeItems: z.array(recipeItemSchema).optional(),
 });
 
 export const updateProductSchema = createProductSchema.partial();
@@ -78,34 +126,8 @@ export type UpdateProductDto = z.infer<typeof updateProductSchema>;
 export type ProductFilterDto = z.infer<typeof productFilterSchema>;
 
 // ==========================================
-// 3. RECIPE (BOM) SCHEMAS
+// 4. RECIPE (BOM) SCHEMAS
 // ==========================================
-
-export const recipeItemSchema = z
-  .object({
-    itemType: z.nativeEnum(RecipeItemType, {
-      errorMap: () => ({ message: 'Loại định mức phải là MATERIAL hoặc SUB_PRODUCT' }),
-    }),
-    materialId: z.string().uuid().optional(),
-    subProductId: z.string().uuid().optional(),
-    quantity: z.number().positive('Số lượng định mức phải lớn hơn 0'),
-    lossRate: z.number().min(0, 'Tỷ lệ hao hụt không được âm').max(100, 'Tỷ lệ hao hụt tối đa 100%').default(0),
-    notes: z.string().max(200).optional(),
-  })
-  .refine(
-    (data) => {
-      if (data.itemType === RecipeItemType.MATERIAL) {
-        return !!data.materialId && !data.subProductId;
-      }
-      if (data.itemType === RecipeItemType.SUB_PRODUCT) {
-        return !!data.subProductId && !data.materialId;
-      }
-      return false;
-    },
-    {
-      message: 'Nếu loại là MATERIAL thì phải có materialId, nếu là SUB_PRODUCT thì phải có subProductId',
-    }
-  );
 
 export const createRecipeSchema = z.object({
   productId: z.string().uuid('ID sản phẩm không hợp lệ'),

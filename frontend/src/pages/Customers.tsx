@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { formatCurrency, formatDateTime } from '../utils/format';
+import { formatCurrency, formatDateTime, validateVnPhone } from '../utils/format';
 import {
   Users,
   Plus,
@@ -135,6 +135,10 @@ export function CustomersPage() {
     setIsModalOpen(true);
   };
 
+  const phoneFieldError = customerForm.phone.trim()
+    ? validateVnPhone(customerForm.phone, true)
+    : null;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -143,8 +147,9 @@ export function CustomersPage() {
       setFormError('Vui lòng nhập họ tên khách hàng');
       return;
     }
-    if (!customerForm.phone.trim()) {
-      setFormError('Vui lòng nhập số điện thoại');
+    const phoneErr = validateVnPhone(customerForm.phone, true);
+    if (phoneErr) {
+      setFormError(phoneErr);
       return;
     }
 
@@ -372,16 +377,26 @@ export function CustomersPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-forest-700 mb-1">
-                  Số điện thoại <span className="text-rose-500">*</span>
+                  Số điện thoại (10 số) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="tel"
                   placeholder="VD: 0912345678"
                   value={customerForm.phone}
                   onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })}
-                  className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-sage-500 text-forest-800"
+                  className={`w-full px-3 py-2 bg-cream-50 border rounded-xl text-sm font-mono focus:outline-none focus:ring-2 ${
+                    phoneFieldError
+                      ? 'border-rose-500 ring-1 ring-rose-400 text-rose-700 focus:ring-rose-500'
+                      : 'border-sage-300 text-forest-800 focus:ring-sage-500'
+                  }`}
                   required
                 />
+                {phoneFieldError && (
+                  <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>{phoneFieldError}</span>
+                  </p>
+                )}
               </div>
 
               <div>

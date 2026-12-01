@@ -15,6 +15,7 @@ import {
   Boxes,
   Trash2,
   TrendingUp,
+  TrendingDown,
   X,
   AlertCircle,
 } from 'lucide-react';
@@ -477,9 +478,15 @@ export function RecipesPage() {
                           {formatCurrency(r.expectedCost)}
                         </span>
                       </div>
-                      <div className="text-emerald-700 font-medium">
-                        Lãi: {r.grossMarginPercent}%
-                      </div>
+                      {r.product.sellingPrice < r.expectedCost ? (
+                        <div className="text-rose-600 font-bold">
+                          ⚠️ Lỗ ({r.grossMarginPercent}%)
+                        </div>
+                      ) : (
+                        <div className="text-emerald-700 font-medium">
+                          Lãi: {r.grossMarginPercent}%
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -544,11 +551,27 @@ export function RecipesPage() {
                 </div>
               </div>
 
+              {/* Red Alert if sellingPrice < expectedCost */}
+              {recipeDetail.product.sellingPrice < recipeDetail.expectedCost && (
+                <div className="p-3.5 bg-rose-50 border-2 border-rose-500 rounded-2xl text-xs text-rose-800 font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                  <span>
+                    CẢNH BÁO ĐỎ: Giá bán niêm yết ({formatCurrency(recipeDetail.product.sellingPrice)}) đang THẤP HƠN giá vốn định mức ({formatCurrency(recipeDetail.expectedCost)})! Vui lòng tăng giá bán hoặc tối ưu lại nguyên liệu.
+                  </span>
+                </div>
+              )}
+
               {/* Cost Summary Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-cream-50 p-4 rounded-2xl border border-sage-200">
                 <div>
                   <div className="text-xs text-forest-500">Giá bán niêm yết</div>
-                  <div className="text-lg font-bold text-forest-900">
+                  <div
+                    className={`text-lg font-bold ${
+                      recipeDetail.product.sellingPrice < recipeDetail.expectedCost
+                        ? 'text-rose-600'
+                        : 'text-forest-900'
+                    }`}
+                  >
                     {formatCurrency(recipeDetail.product.sellingPrice)}
                   </div>
                 </div>
@@ -562,15 +585,27 @@ export function RecipesPage() {
 
                 <div>
                   <div className="text-xs text-forest-500">Lợi nhuận gộp dự tính</div>
-                  <div className="text-lg font-bold text-emerald-700">
+                  <div
+                    className={`text-lg font-bold ${
+                      recipeDetail.grossProfit < 0 ? 'text-rose-600' : 'text-emerald-700'
+                    }`}
+                  >
                     {formatCurrency(recipeDetail.grossProfit)}
                   </div>
                 </div>
 
                 <div>
                   <div className="text-xs text-forest-500">Tỷ suất lãi gộp</div>
-                  <div className="text-lg font-bold text-emerald-700 flex items-center gap-1">
-                    <TrendingUp className="w-4 h-4" />
+                  <div
+                    className={`text-lg font-bold flex items-center gap-1 ${
+                      recipeDetail.grossProfit < 0 ? 'text-rose-600' : 'text-emerald-700'
+                    }`}
+                  >
+                    {recipeDetail.grossProfit < 0 ? (
+                      <TrendingDown className="w-4 h-4" />
+                    ) : (
+                      <TrendingUp className="w-4 h-4" />
+                    )}
                     {recipeDetail.grossMarginPercent}%
                   </div>
                 </div>
@@ -894,13 +929,23 @@ export function RecipesPage() {
 
               {/* Live Simulation Preview Box */}
               {simulationResult && (
-                <div className="p-4 bg-sage-50 border border-sage-300 rounded-2xl space-y-2">
+                <div
+                  className={`p-4 border rounded-2xl space-y-2 ${
+                    simulationResult.grossProfit < 0
+                      ? 'bg-rose-50 border-2 border-rose-500'
+                      : 'bg-sage-50 border-sage-300'
+                  }`}
+                >
                   <div className="flex items-center justify-between text-xs font-semibold text-sage-900 border-b border-sage-200 pb-2">
                     <span className="flex items-center gap-1.5">
                       <Sparkles className="w-4 h-4 text-sage-600" />
                       Mô phỏng Giá vốn & Lợi nhuận tức thời (Live Simulation)
                     </span>
-                    <span className="text-emerald-700 font-bold">
+                    <span
+                      className={`font-bold ${
+                        simulationResult.grossProfit < 0 ? 'text-rose-600' : 'text-emerald-700'
+                      }`}
+                    >
                       Tỷ suất lãi: {simulationResult.grossMarginPercent}%
                     </span>
                   </div>
@@ -920,11 +965,24 @@ export function RecipesPage() {
                     </div>
                     <div>
                       <span className="text-forest-500">Lãi gộp ước tính:</span>
-                      <div className="font-bold text-emerald-700 text-sm">
+                      <div
+                        className={`font-bold text-sm ${
+                          simulationResult.grossProfit < 0 ? 'text-rose-600' : 'text-emerald-700'
+                        }`}
+                      >
                         {formatCurrency(simulationResult.grossProfit)}
                       </div>
                     </div>
                   </div>
+
+                  {simulationResult.grossProfit < 0 && (
+                    <div className="text-xs font-bold text-rose-700 flex items-center gap-1.5 pt-1 border-t border-rose-200">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+                      <span>
+                        CẢNH BÁO ĐỎ: Giá bán hiện tại đang THẤP HƠN giá vốn ước tính!
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 

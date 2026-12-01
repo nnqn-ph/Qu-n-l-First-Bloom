@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { formatDateTime } from '../utils/format';
+import { formatDateTime, validateVnPhone } from '../utils/format';
 import { 
   UserCog, 
   Plus, 
@@ -92,6 +92,13 @@ export const UsersPage: React.FC = () => {
     if (!username || !password || !fullName) {
       setFormError('Vui lòng điền các trường bắt buộc');
       return;
+    }
+    if (phone.trim()) {
+      const phoneErr = validateVnPhone(phone, false);
+      if (phoneErr) {
+        setFormError(phoneErr);
+        return;
+      }
     }
     createUserMutation.mutate();
   };
@@ -318,18 +325,27 @@ export const UsersPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-forest-800 mb-1">
-                  Số điện thoại
+                  Số điện thoại (10 số)
                 </label>
                 <div className="relative">
                   <Phone className="w-4 h-4 text-forest-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    type="text"
+                    type="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="VD: 0912 345 678"
-                    className="w-full pl-9 pr-3 py-2 text-xs bg-cream-50/50 border border-sage-200 rounded-xl text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500"
+                    placeholder="VD: 0912345678"
+                    className={`w-full pl-9 pr-3 py-2 text-xs bg-cream-50/50 border rounded-xl font-mono focus:outline-none focus:ring-2 ${
+                      phone.trim() && validateVnPhone(phone, false)
+                        ? 'border-rose-500 text-rose-700 focus:ring-rose-500'
+                        : 'border-sage-200 text-forest-900 focus:ring-sage-500'
+                    }`}
                   />
                 </div>
+                {phone.trim() && validateVnPhone(phone, false) && (
+                  <p className="text-[11px] text-rose-600 font-medium mt-1">
+                    {validateVnPhone(phone, false)}
+                  </p>
+                )}
               </div>
 
               <div>

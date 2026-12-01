@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { formatCurrency, formatDateTime, formatQuantity } from '../utils/format';
+import { formatCurrency, formatDateTime, formatQuantity, validateVnPhone } from '../utils/format';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   Truck, 
@@ -18,7 +18,8 @@ import {
   X, 
   AlertCircle, 
   ClipboardList,
-  Eye
+  Eye,
+  Calculator
 } from 'lucide-react';
 
 interface MaterialItem {
@@ -133,9 +134,17 @@ export const MaterialsPage: React.FC = () => {
   const [receiptSupplierId, setReceiptSupplierId] = useState('');
   const [receiptPaymentMethod, setReceiptPaymentMethod] = useState<'CASH' | 'BANK_TRANSFER'>('CASH');
   const [receiptNotes, setReceiptNotes] = useState('');
-  const [receiptLines, setReceiptLines] = useState<Array<{ materialId: string; quantity: number; unitPrice: number }>>([
-    { materialId: '', quantity: 1, unitPrice: 0 },
-  ]);
+  const [receiptLines, setReceiptLines] = useState<
+    Array<{
+      materialId: string;
+      quantity: number;
+      unitPrice: number;
+      usePackConvert?: boolean;
+      packCount?: number;
+      unitsPerPack?: number;
+      packTotalCost?: number;
+    }>
+  >([{ materialId: '', quantity: 1, unitPrice: 0, usePackConvert: false, packCount: 1, unitsPerPack: 100, packTotalCost: 0 }]);
   const [receiptError, setReceiptError] = useState<string | null>(null);
 
   // Form states - Adjust Stock
@@ -292,6 +301,12 @@ export const MaterialsPage: React.FC = () => {
   // Supplier Create
   const createSupplierMutation = useMutation({
     mutationFn: async () => {
+      if (supPhone.trim()) {
+        const phoneErr = validateVnPhone(supPhone, false);
+        if (phoneErr) {
+          throw new Error(phoneErr);
+        }
+      }
       const payload: any = {
         name: supName.trim(),
       };
@@ -404,12 +419,33 @@ export const MaterialsPage: React.FC = () => {
     setReceiptSupplierId('');
     setReceiptPaymentMethod('CASH');
     setReceiptNotes('');
-    setReceiptLines([{ materialId: '', quantity: 1, unitPrice: 0 }]);
+    setReceiptLines([
+      {
+        materialId: '',
+        quantity: 1,
+        unitPrice: 0,
+        usePackConvert: false,
+        packCount: 1,
+        unitsPerPack: 100,
+        packTotalCost: 0,
+      },
+    ]);
     setReceiptError(null);
   };
 
   const addPurchaseLine = () => {
-    setReceiptLines((prev) => [...prev, { materialId: '', quantity: 1, unitPrice: 0 }]);
+    setReceiptLines((prev) => [
+      ...prev,
+      {
+        materialId: '',
+        quantity: 1,
+        unitPrice: 0,
+        usePackConvert: false,
+        packCount: 1,
+        unitsPerPack: 100,
+        packTotalCost: 0,
+      },
+    ]);
   };
 
   const removePurchaseLine = (index: number) => {
@@ -430,15 +466,33 @@ export const MaterialsPage: React.FC = () => {
             updated.unitPrice = selectedMat.defaultPrice;
           }
         }
+        // Tự động quy đổi số lượng & đơn giá từng sợi/cây/cm khi dùng chế độ quy đổi bó/kiện
+        if (
+          field === 'usePackConvert' ||
+          field === 'packCount' ||
+          field === 'unitsPerPack' ||
+          field === 'packTotalCost'
+        ) {
+          if (updated.usePackConvert) {
+            const packs = Math.max(0, Number(updated.packCount) || 0);
+            const perPack = Math.max(0, Number(updated.unitsPerPack) || 0);
+            const totalCost = Math.max(0, Number(updated.packTotalCost) || 0);
+            const totalUnits = packs * perPack;
+            updated.quantity = totalUnits;
+            updated.unitPrice = totalUnits > 0 ? Math.round((totalCost / totalUnits) * 100) / 100 : 0;
+          }
+        }
         return updated;
       })
     );
   };
 
-  const receiptTotalCalc = receiptLines.reduce(
-    (sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0),
-    0
-  );
+  const receiptTotalCalc = receiptLines.reduce((sum, line) => {
+    if (line.usePackConvert && line.packTotalCost !== undefined) {
+      return sum + (Number(line.packTotalCost) || 0);
+    }
+    return sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0);
+  }, 0);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -1118,9 +1172,12 @@ export const MaterialsPage: React.FC = () => {
                     required
                     value={matUnit}
                     onChange={(e) => setMatUnit(e.target.value)}
-                    placeholder="bó, cuộn, cây..."
+                    placeholder="sợi, cây, tờ, bó..."
                     className="w-full px-3 py-2 text-xs bg-cream-50/50 border border-sage-200 rounded-xl text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500"
                   />
+                  <p className="text-[10px] text-forest-500 mt-0.5">
+                    Nên chọn đơn vị nhỏ nhất (sợi, tờ...) để lập công thức BOM dễ dàng.
+                  </p>
                 </div>
 
                 <div>
@@ -1271,66 +1328,166 @@ export const MaterialsPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
-                  {receiptLines.map((line, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-2xl bg-cream-50/70 border border-sage-200 grid grid-cols-12 gap-2 items-center"
-                    >
-                      <div className="col-span-6">
-                        <label className="block text-[10px] text-forest-600 mb-0.5">Chọn NVL</label>
-                        <select
-                          required
-                          value={line.materialId}
-                          onChange={(e) => updatePurchaseLine(idx, 'materialId', e.target.value)}
-                          className="w-full px-2 py-1.5 text-xs bg-white border border-sage-200 rounded-lg text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500"
-                        >
-                          <option value="">-- Chọn NVL --</option>
-                          {materials.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name} ({m.sku} - {m.unit})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                  {receiptLines.map((line, idx) => {
+                    const selectedMat = materials.find((m) => m.id === line.materialId);
+                    const unitLabel = selectedMat?.unit || 'đơn vị lẻ';
+                    return (
+                      <div
+                        key={idx}
+                        className="p-3 rounded-2xl bg-cream-50/70 border border-sage-200 space-y-2"
+                      >
+                        <div className="grid grid-cols-12 gap-2 items-center">
+                          <div className="col-span-6">
+                            <label className="block text-[10px] text-forest-600 mb-0.5">Chọn NVL</label>
+                            <select
+                              required
+                              value={line.materialId}
+                              onChange={(e) => updatePurchaseLine(idx, 'materialId', e.target.value)}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-sage-200 rounded-lg text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500"
+                            >
+                              <option value="">-- Chọn NVL --</option>
+                              {materials.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} ({m.unit})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
-                      <div className="col-span-2">
-                        <label className="block text-[10px] text-forest-600 mb-0.5">Số lượng</label>
-                        <input
-                          type="number"
-                          required
-                          min="0.1"
-                          step="any"
-                          value={line.quantity}
-                          onChange={(e) => updatePurchaseLine(idx, 'quantity', Number(e.target.value))}
-                          className="w-full px-2 py-1.5 text-xs bg-white border border-sage-200 rounded-lg text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500 text-right"
-                        />
-                      </div>
+                          <div className="col-span-2">
+                            <label className="block text-[10px] text-forest-600 mb-0.5">
+                              SL ({unitLabel})
+                            </label>
+                            <input
+                              type="number"
+                              required
+                              min="0.1"
+                              step="any"
+                              disabled={!!line.usePackConvert}
+                              value={line.quantity}
+                              onChange={(e) => updatePurchaseLine(idx, 'quantity', Number(e.target.value))}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-sage-200 rounded-lg text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500 text-right disabled:bg-sage-50 disabled:font-bold"
+                            />
+                          </div>
 
-                      <div className="col-span-3">
-                        <label className="block text-[10px] text-forest-600 mb-0.5">Đơn giá mua (₫)</label>
-                        <input
-                          type="number"
-                          required
-                          min="0"
-                          value={line.unitPrice}
-                          onChange={(e) => updatePurchaseLine(idx, 'unitPrice', Number(e.target.value))}
-                          className="w-full px-2 py-1.5 text-xs bg-white border border-sage-200 rounded-lg text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500 text-right font-medium"
-                        />
-                      </div>
+                          <div className="col-span-3">
+                            <label className="block text-[10px] text-forest-600 mb-0.5">
+                              Giá/{unitLabel} (₫)
+                            </label>
+                            <input
+                              type="number"
+                              required
+                              min="0"
+                              step="any"
+                              disabled={!!line.usePackConvert}
+                              value={line.unitPrice}
+                              onChange={(e) => updatePurchaseLine(idx, 'unitPrice', Number(e.target.value))}
+                              className="w-full px-2 py-1.5 text-xs bg-white border border-sage-200 rounded-lg text-forest-900 focus:outline-none focus:ring-2 focus:ring-sage-500 text-right font-medium disabled:bg-sage-50 disabled:font-bold"
+                            />
+                          </div>
 
-                      <div className="col-span-1 text-center pt-3">
-                        <button
-                          type="button"
-                          disabled={receiptLines.length === 1}
-                          onClick={() => removePurchaseLine(idx)}
-                          className="text-forest-400 hover:text-rose-600 disabled:opacity-30 p-1"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                          <div className="col-span-1 text-center pt-3">
+                            <button
+                              type="button"
+                              disabled={receiptLines.length === 1}
+                              onClick={() => removePurchaseLine(idx)}
+                              className="text-forest-400 hover:text-rose-600 disabled:opacity-30 p-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Nút bật/tắt tự động quy đổi từ bó/kiện ra từng sợi */}
+                        <div className="flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            onClick={() => updatePurchaseLine(idx, 'usePackConvert', !line.usePackConvert)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                              line.usePackConvert
+                                ? 'bg-sage-600 text-white shadow-sm'
+                                : 'bg-white border border-sage-300 text-sage-800 hover:bg-sage-100'
+                            }`}
+                          >
+                            <Calculator className="w-3 h-3" />
+                            <span>
+                              {line.usePackConvert
+                                ? 'Đang bật: Tự tính giá 1 ' + unitLabel + ' từ bó/kiện'
+                                : 'Quy đổi từ bó/kiện ➔ tự tính giá từng ' + unitLabel}
+                            </span>
+                          </button>
+
+                          {!line.usePackConvert && line.quantity > 0 && line.unitPrice > 0 && (
+                            <span className="text-[11px] text-forest-600 font-medium">
+                              Thành tiền: <strong>{formatCurrency(line.quantity * line.unitPrice)}</strong>
+                            </span>
+                          )}
+                        </div>
+
+                        {line.usePackConvert && (
+                          <div className="p-2.5 rounded-xl bg-white border border-sage-300 space-y-2">
+                            <div className="grid grid-cols-3 gap-2">
+                              <div>
+                                <label className="block text-[10px] font-semibold text-forest-700 mb-0.5">
+                                  Số bó / kiện mua
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="any"
+                                  value={line.packCount ?? 1}
+                                  onChange={(e) =>
+                                    updatePurchaseLine(idx, 'packCount', Number(e.target.value))
+                                  }
+                                  className="w-full px-2 py-1 text-xs bg-cream-50 border border-sage-200 rounded-lg text-right font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-forest-700 mb-0.5">
+                                  1 bó có bao nhiêu {unitLabel}?
+                                </label>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="any"
+                                  value={line.unitsPerPack ?? 100}
+                                  onChange={(e) =>
+                                    updatePurchaseLine(idx, 'unitsPerPack', Number(e.target.value))
+                                  }
+                                  className="w-full px-2 py-1 text-xs bg-cream-50 border border-sage-200 rounded-lg text-right font-semibold"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-semibold text-forest-700 mb-0.5">
+                                  Tổng tiền mua (₫)
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="1000"
+                                  value={line.packTotalCost ?? 0}
+                                  onChange={(e) =>
+                                    updatePurchaseLine(idx, 'packTotalCost', Number(e.target.value))
+                                  }
+                                  placeholder="VD: 100000"
+                                  className="w-full px-2 py-1 text-xs bg-cream-50 border border-sage-200 rounded-lg text-right font-bold text-sage-800"
+                                />
+                              </div>
+                            </div>
+                            <div className="text-[11px] bg-emerald-50 text-emerald-800 px-2.5 py-1.5 rounded-lg border border-emerald-200 flex items-center justify-between">
+                              <span>
+                                Tự quy đổi nhập kho: <strong>{formatQuantity(line.quantity)} {unitLabel}</strong>
+                              </span>
+                              <span>
+                                Giá vốn 1 {unitLabel}: <strong>{formatCurrency(line.unitPrice)}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1680,14 +1837,23 @@ export const MaterialsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-forest-800 mb-1">Số điện thoại</label>
+                <label className="block text-xs font-semibold text-forest-800 mb-1">Số điện thoại (10 số)</label>
                 <input
-                  type="text"
-                  placeholder="VD: 0988 888 999"
+                  type="tel"
+                  placeholder="VD: 0988888999"
                   value={supPhone}
                   onChange={(e) => setSupPhone(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-cream-50/50 border border-sage-200 rounded-xl"
+                  className={`w-full px-3 py-2 text-xs bg-cream-50/50 border rounded-xl font-mono ${
+                    supPhone.trim() && validateVnPhone(supPhone, false)
+                      ? 'border-rose-500 text-rose-700'
+                      : 'border-sage-200'
+                  }`}
                 />
+                {supPhone.trim() && validateVnPhone(supPhone, false) && (
+                  <p className="text-[11px] text-rose-600 font-medium mt-1">
+                    {validateVnPhone(supPhone, false)}
+                  </p>
+                )}
               </div>
 
               <div>

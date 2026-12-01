@@ -486,8 +486,29 @@ export class OrdersService {
         });
       }
 
-      const totalAmount = subtotal - (dto.discountAmount || 0) + (dto.shippingFeeCollected || 0);
+      let effectiveDiscount = dto.discountAmount || 0;
+      if (dto.discountType === 'PERCENT' && dto.discountValue !== undefined) {
+        if (dto.discountValue > 100) {
+          throw new Error('Phần trăm giảm giá không được vượt quá 100%');
+        }
+        effectiveDiscount = Math.round((subtotal * dto.discountValue) / 100);
+      }
+
+      if (effectiveDiscount > subtotal) {
+        throw new Error(
+          `Số tiền giảm giá (${effectiveDiscount.toLocaleString('vi-VN')} đ) không được vượt quá tiền hàng (${subtotal.toLocaleString('vi-VN')} đ)`
+        );
+      }
+
+      const totalAmount = subtotal - effectiveDiscount + (dto.shippingFeeCollected || 0);
       const depositAmount = dto.depositAmount || 0;
+
+      if (depositAmount > totalAmount) {
+        throw new Error(
+          `Tiền cọc không hợp lệ: Số tiền cọc (${depositAmount.toLocaleString('vi-VN')} đ) không được lớn hơn tổng giá trị đơn hàng (${totalAmount.toLocaleString('vi-VN')} đ)`
+        );
+      }
+
       const paidAmount = depositAmount;
       const remainingAmount = Math.max(0, totalAmount - paidAmount);
 
@@ -504,7 +525,7 @@ export class OrdersService {
           deliveryAddress: dto.deliveryAddress || null,
           status: initialStatus,
           subtotal,
-          discountAmount: dto.discountAmount || 0,
+          discountAmount: effectiveDiscount,
           shippingFeeCollected: dto.shippingFeeCollected || 0,
           shippingCostPaid: dto.shippingCostPaid || 0,
           totalAmount,
