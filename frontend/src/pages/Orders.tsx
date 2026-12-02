@@ -781,7 +781,7 @@ export function OrdersPage() {
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
                         )}
-                        {o.status !== 'COMPLETED' && o.paidAmount === 0 && (
+                        {o.status !== 'COMPLETED' && (
                           <button
                             onClick={() => {
                               setDeleteError(null);
@@ -1318,12 +1318,35 @@ export function OrdersPage() {
                 </p>
               </div>
 
-              <button
-                onClick={() => setSelectedOrderId(null)}
-                className="p-2 text-forest-400 hover:text-forest-700 rounded-xl hover:bg-cream-100 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {orderDetail.status !== 'COMPLETED' && orderDetail.status !== 'CANCELLED' && (
+                  <button
+                    onClick={() => handleOpenEditOrder(orderDetail)}
+                    className="px-3 py-1.5 rounded-xl border border-sage-300 bg-white hover:bg-cream-100 text-forest-800 text-xs font-semibold inline-flex items-center gap-1 transition"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-sage-700" />
+                    Sửa
+                  </button>
+                )}
+                {orderDetail.status !== 'COMPLETED' && (
+                  <button
+                    onClick={() => {
+                      setDeleteError(null);
+                      setConfirmDeleteOrder(orderDetail);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa
+                  </button>
+                )}
+                <button
+                  onClick={() => setSelectedOrderId(null)}
+                  className="p-2 text-forest-400 hover:text-forest-700 rounded-xl hover:bg-cream-100 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="p-6 space-y-6">

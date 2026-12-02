@@ -917,18 +917,16 @@ export const MaterialsPage: React.FC = () => {
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
-                            {m.inventory.quantity === 0 && (
-                              <button
-                                onClick={() => {
-                                  setDeleteError(null);
-                                  setConfirmDeleteMaterial(m);
-                                }}
-                                className="p-1.5 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors"
-                                title="Xóa NVL"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
+                            <button
+                              onClick={() => {
+                                setDeleteError(null);
+                                setConfirmDeleteMaterial(m);
+                              }}
+                              className="p-1.5 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors"
+                              title="Xóa NVL"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </td>
                         )}
                       </tr>
