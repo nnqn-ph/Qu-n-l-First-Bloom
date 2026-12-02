@@ -34,6 +34,17 @@ export const cancelProductionSchema = z.object({
   reason: z.string().min(2, 'Vui lòng cung cấp lý do hủy lệnh').max(300),
 });
 
+export const updateProductionOrderSchema = z.object({
+  plannedQuantity: z.coerce.number().positive('Số lượng sản xuất kế hoạch phải lớn hơn 0').optional(),
+  notes: z
+    .string()
+    .max(500, 'Ghi chú tối đa 500 ký tự')
+    .optional()
+    .nullable()
+    .or(z.literal(''))
+    .transform((v) => (v === undefined ? undefined : !v || v.trim() === '' ? null : v.trim())),
+});
+
 export const productionOrderFilterSchema = z.object({
   status: z.nativeEnum(ProductionStatus).optional(),
   type: z.nativeEnum(ProductionType).optional(),
@@ -60,6 +71,7 @@ export const productStockLedgerFilterSchema = z.object({
 });
 
 export type CreateProductionOrderDto = z.infer<typeof createProductionOrderSchema>;
+export type UpdateProductionOrderDto = z.infer<typeof updateProductionOrderSchema>;
 export type CheckMaterialAvailabilityDto = z.infer<typeof checkMaterialAvailabilitySchema>;
 export type StartProductionDto = z.infer<typeof startProductionSchema>;
 export type CompleteProductionDto = z.infer<typeof completeProductionSchema>;

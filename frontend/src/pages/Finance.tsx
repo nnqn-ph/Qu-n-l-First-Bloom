@@ -12,10 +12,13 @@ import {
   Calendar,
   Search,
   Download,
+  Edit3,
+  Trash2,
   X,
   AlertCircle,
 } from 'lucide-react';
 import { getSocket } from '../services/socket';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface ExpenseCategory {
   id: string;
@@ -94,9 +97,12 @@ export const FinancePage: React.FC = () => {
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedTx, setSelectedTx] = useState<FinancialTransaction | null>(null);
+  const [editingTx, setEditingTx] = useState<FinancialTransaction | null>(null);
+  const [confirmDeleteTx, setConfirmDeleteTx] = useState<FinancialTransaction | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Form state for creating transaction
+  // Form state for creating/editing transaction
   const [formData, setFormData] = useState<{
     flowType: 'INFLOW' | 'OUTFLOW';
     amount: number;
@@ -191,7 +197,7 @@ export const FinancePage: React.FC = () => {
     },
   });
 
-  // 3. Create Transaction Mutation
+  // 3. Create / Update / Delete Transaction Mutations
   const createTxMutation = useMutation({
     mutationFn: async (payload: typeof formData) => {
       const res = await api.post('/finance/transactions', {
@@ -207,6 +213,7 @@ export const FinancePage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['financial-transactions'] });
       setIsModalOpen(false);
+      setEditingTx(null);
       setFormError(null);
       setFormData({
         flowType: 'OUTFLOW',
@@ -222,7 +229,49 @@ export const FinancePage: React.FC = () => {
     },
   });
 
+  const updateTxMutation = useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload: typeof formData }) => {
+      const res = await api.patch(`/finance/transactions/${id}`, {
+        flowType: payload.flowType,
+        amount: Number(payload.amount),
+        categoryId: payload.categoryId || null,
+        paymentMethod: payload.paymentMethod,
+        transactionDate: payload.transactionDate ? new Date(payload.transactionDate).toISOString() : undefined,
+        description: payload.description,
+      });
+      return res.data?.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['financial-transactions'] });
+      setIsModalOpen(false);
+      setEditingTx(null);
+      setFormError(null);
+    },
+    onError: (err: any) => {
+      setFormError(err.response?.data?.message || 'Có lỗi xảy ra khi cập nhật phiếu thu/chi');
+    },
+  });
+
+  const deleteTxMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.delete(`/finance/transactions/${id}`);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['financial-transactions'] });
+      if (selectedTx?.id === confirmDeleteTx?.id) {
+        setSelectedTx(null);
+      }
+      setConfirmDeleteTx(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || 'Không thể xóa phiếu thu/chi');
+    },
+  });
+
   const handleOpenCreateModal = (type: 'INFLOW' | 'OUTFLOW') => {
+    setEditingTx(null);
     setFormData({
       flowType: type,
       amount: 0,
@@ -232,6 +281,21 @@ export const FinancePage: React.FC = () => {
       description: '',
     });
     setFormError(null);
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (tx: FinancialTransaction) => {
+    setEditingTx(tx);
+    setFormData({
+      flowType: tx.flowType,
+      amount: tx.amount,
+      categoryId: tx.categoryId || '',
+      paymentMethod: tx.paymentMethod,
+      transactionDate: tx.transactionDate ? new Date(tx.transactionDate).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16),
+      description: tx.description,
+    });
+    setFormError(null);
+    setSelectedTx(null);
     setIsModalOpen(true);
   };
 
@@ -532,24 +596,26 @@ export const FinancePage: React.FC = () => {
                 <th className="px-4 py-3.5">Người lập</th>
                 <th className="px-4 py-3.5">Diễn giải</th>
                 <th className="px-4 py-3.5 text-center">Tham chiếu</th>
+                <th className="px-4 py-3.5 text-right">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-sage-100">
               {isLoading ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-forest-400">
+                  <td colSpan={10} className="px-6 py-12 text-center text-forest-400">
                     Đang tải sổ quỹ thu chi...
                   </td>
                 </tr>
               ) : transactions.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-forest-400">
+                  <td colSpan={10} className="px-6 py-12 text-center text-forest-400">
                     Không có giao dịch thu chi nào phù hợp với bộ lọc
                   </td>
                 </tr>
               ) : (
                 transactions.map((tx) => {
                   const isInflow = tx.flowType === 'INFLOW';
+                  const isManual = !tx.sourceOrderId && !tx.sourcePurchaseId && !tx.paymentId;
                   return (
                     <tr
                       key={tx.id}
@@ -626,6 +692,36 @@ export const FinancePage: React.FC = () => {
                           <span className="text-forest-400 text-[10px]">—</span>
                         )}
                       </td>
+                      <td
+                        className="px-4 py-3.5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isManual ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditModal(tx)}
+                              className="p-1.5 rounded-lg text-forest-600 hover:bg-cream-200 transition"
+                              title="Sửa phiếu"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setConfirmDeleteTx(tx);
+                              }}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition"
+                              title="Xóa phiếu"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-forest-400 italic">Tự động</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })
@@ -646,19 +742,22 @@ export const FinancePage: React.FC = () => {
                     <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
                       <ArrowDownLeft className="w-4 h-4" />
                     </div>
-                    Lập Phiếu Thu Tiền
+                    {editingTx ? `Sửa Phiếu Thu (${editingTx.code})` : 'Lập Phiếu Thu Tiền'}
                   </>
                 ) : (
                   <>
                     <div className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
                       <ArrowUpRight className="w-4 h-4" />
                     </div>
-                    Lập Phiếu Chi Tiền
+                    {editingTx ? `Sửa Phiếu Chi (${editingTx.code})` : 'Lập Phiếu Chi Tiền'}
                   </>
                 )}
               </h2>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => {
+                  setIsModalOpen(false);
+                  setEditingTx(null);
+                }}
                 className="p-1 rounded-xl hover:bg-cream-100 text-forest-400 hover:text-forest-700"
               >
                 <X className="w-5 h-5" />
@@ -675,7 +774,11 @@ export const FinancePage: React.FC = () => {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                createTxMutation.mutate(formData);
+                if (editingTx) {
+                  updateTxMutation.mutate({ id: editingTx.id, payload: formData });
+                } else {
+                  createTxMutation.mutate(formData);
+                }
               }}
               className="space-y-4 text-xs"
             >
@@ -796,21 +899,28 @@ export const FinancePage: React.FC = () => {
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-sage-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    setEditingTx(null);
+                  }}
                   className="px-4 py-2 border border-sage-200 text-forest-600 rounded-xl hover:bg-sage-50 font-medium"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
-                  disabled={createTxMutation.isPending}
-                  className={`px-5 py-2 text-white font-medium rounded-xl shadow-sm transition-all ${
+                  disabled={createTxMutation.isPending || updateTxMutation.isPending}
+                  className={`px-5 py-2 text-white font-medium rounded-xl shadow-sm transition-all disabled:opacity-50 ${
                     formData.flowType === 'INFLOW'
                       ? 'bg-emerald-600 hover:bg-emerald-700'
                       : 'bg-rose-600 hover:bg-rose-700'
                   }`}
                 >
-                  {createTxMutation.isPending ? 'Đang lưu...' : 'Xác Nhận Lưu Phiếu'}
+                  {createTxMutation.isPending || updateTxMutation.isPending
+                    ? 'Đang lưu...'
+                    : editingTx
+                    ? 'Lưu Thay Đổi'
+                    : 'Xác Nhận Lưu Phiếu'}
                 </button>
               </div>
             </form>
@@ -899,7 +1009,28 @@ export const FinancePage: React.FC = () => {
               )}
             </div>
 
-            <div className="pt-2 border-t border-sage-100 flex justify-end">
+            <div className="pt-2 border-t border-sage-100 flex items-center justify-end gap-2">
+              {!selectedTx.sourceOrderId && !selectedTx.sourcePurchaseId && !selectedTx.paymentId && (
+                <>
+                  <button
+                    onClick={() => handleOpenEditModal(selectedTx)}
+                    className="px-3.5 py-1.5 border border-sage-300 text-forest-700 hover:bg-cream-100 rounded-xl text-xs font-medium inline-flex items-center gap-1"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Sửa
+                  </button>
+                  <button
+                    onClick={() => {
+                      setDeleteError(null);
+                      setConfirmDeleteTx(selectedTx);
+                    }}
+                    className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-medium inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa
+                  </button>
+                </>
+              )}
               <button
                 onClick={() => setSelectedTx(null)}
                 className="px-4 py-1.5 bg-forest-800 text-white rounded-xl text-xs font-medium hover:bg-forest-900"
@@ -910,6 +1041,27 @@ export const FinancePage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteTx}
+        title="Xác nhận xóa phiếu thu/chi"
+        message={
+          confirmDeleteTx
+            ? `Bạn có chắc chắn muốn xóa phiếu ${confirmDeleteTx.flowType === 'INFLOW' ? 'thu' : 'chi'} ${confirmDeleteTx.code} (${formatCurrency(confirmDeleteTx.amount)})?`
+            : ''
+        }
+        isLoading={deleteTxMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteTx) {
+            deleteTxMutation.mutate(confirmDeleteTx.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteTx(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 };

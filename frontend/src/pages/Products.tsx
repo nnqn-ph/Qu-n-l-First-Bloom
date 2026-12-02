@@ -13,6 +13,7 @@ import {
   Sparkles,
   Edit3,
   Trash2,
+  Check,
   AlertCircle,
   AlertTriangle,
   X,
@@ -21,6 +22,7 @@ import {
   TrendingDown,
   Package,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface ProductCategory {
   id: string;
@@ -89,6 +91,9 @@ export function ProductsPage() {
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+  const [confirmDeleteProduct, setConfirmDeleteProduct] = useState<ProductItem | null>(null);
+  const [confirmDeleteCategory, setConfirmDeleteCategory] = useState<ProductCategory | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Product Form state
@@ -108,6 +113,8 @@ export function ProductsPage() {
 
   // Category Form state
   const [newCatName, setNewCatName] = useState('');
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
 
   // ==========================================
   // DATA FETCHING
@@ -182,9 +189,11 @@ export function ProductsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['products'] });
+      setConfirmDeleteProduct(null);
+      setDeleteError(null);
     },
     onError: (err: any) => {
-      alert(err.response?.data?.message || err.message || 'Không thể xóa sản phẩm');
+      setDeleteError(err.response?.data?.message || err.message || 'Không thể xóa sản phẩm');
     },
   });
 
@@ -201,15 +210,32 @@ export function ProductsPage() {
     },
   });
 
+  const updateCategoryMutation = useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      return api.patch(`/product-categories/${id}`, { name });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      setEditingCatId(null);
+      setEditingCatName('');
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.message || err.message || 'Không thể cập nhật danh mục');
+    },
+  });
+
   const deleteCategoryMutation = useMutation({
     mutationFn: async (id: string) => {
       return api.delete(`/product-categories/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      setConfirmDeleteCategory(null);
+      setDeleteError(null);
     },
     onError: (err: any) => {
-      alert(err.response?.data?.message || err.message || 'Không thể xóa danh mục');
+      setDeleteError(err.response?.data?.message || err.message || 'Không thể xóa danh mục');
     },
   });
 
@@ -718,13 +744,8 @@ export function ProductsPage() {
                           {isAdmin && (
                             <button
                               onClick={() => {
-                                if (
-                                  window.confirm(
-                                    `Bạn có chắc chắn muốn xóa sản phẩm '${p.name}' (${p.sku})?`
-                                  )
-                                ) {
-                                  deleteProductMutation.mutate(p.id);
-                                }
+                                setDeleteError(null);
+                                setConfirmDeleteProduct(p);
                               }}
                               title="Xóa sản phẩm"
                               className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition"
@@ -1229,24 +1250,77 @@ export function ProductsPage() {
               {/* Category list */}
               <div className="divide-y divide-sage-100 max-h-60 overflow-y-auto">
                 {categories.map((c) => (
-                  <div key={c.id} className="py-2.5 flex items-center justify-between text-sm">
-                    <div>
-                      <div className="font-semibold text-forest-900">{c.name}</div>
-                      <div className="text-xs text-forest-400 font-mono">
-                        {c.code} • {c._count?.products || 0} sản phẩm
+                  <div key={c.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                    {editingCatId === c.id ? (
+                      <div className="flex-1 flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingCatName}
+                          onChange={(e) => setEditingCatName(e.target.value)}
+                          className="flex-1 px-2.5 py-1.5 bg-white border border-sage-400 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-sage-500"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!editingCatName.trim()) {
+                              alert('Tên danh mục không được để trống');
+                              return;
+                            }
+                            updateCategoryMutation.mutate({ id: c.id, name: editingCatName.trim() });
+                          }}
+                          disabled={updateCategoryMutation.isPending}
+                          className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                          title="Lưu"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCatId(null);
+                            setEditingCatName('');
+                          }}
+                          className="p-1.5 text-forest-500 hover:bg-cream-200 rounded-lg transition"
+                          title="Hủy"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
-                    </div>
-                    <button
-                      onClick={() => {
-                        if (window.confirm(`Bạn muốn xóa danh mục '${c.name}'?`)) {
-                          deleteCategoryMutation.mutate(c.id);
-                        }
-                      }}
-                      className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
-                      title="Xóa danh mục"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    ) : (
+                      <>
+                        <div>
+                          <div className="font-semibold text-forest-900">{c.name}</div>
+                          <div className="text-xs text-forest-400 font-mono">
+                            {c._count?.products || 0} sản phẩm
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatId(c.id);
+                              setEditingCatName(c.name);
+                            }}
+                            className="p-1.5 text-forest-600 hover:bg-cream-200 rounded-lg transition"
+                            title="Sửa tên danh mục"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setConfirmDeleteCategory(c);
+                            }}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition"
+                            title="Xóa danh mục"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1254,6 +1328,48 @@ export function ProductsPage() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteProduct}
+        title="Xác nhận xóa sản phẩm"
+        message={
+          confirmDeleteProduct
+            ? `Bạn có chắc chắn muốn xóa sản phẩm "${confirmDeleteProduct.name}" (${confirmDeleteProduct.sku})?`
+            : ''
+        }
+        isLoading={deleteProductMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteProduct) {
+            deleteProductMutation.mutate(confirmDeleteProduct.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteProduct(null);
+          setDeleteError(null);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteCategory}
+        title="Xác nhận xóa danh mục sản phẩm"
+        message={
+          confirmDeleteCategory
+            ? `Bạn có chắc chắn muốn xóa danh mục "${confirmDeleteCategory.name}"?`
+            : ''
+        }
+        isLoading={deleteCategoryMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteCategory) {
+            deleteCategoryMutation.mutate(confirmDeleteCategory.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteCategory(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 }

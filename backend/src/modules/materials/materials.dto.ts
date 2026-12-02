@@ -128,6 +128,16 @@ export const createPurchaseReceiptSchema = z.object({
   items: z.array(purchaseReceiptItemSchema).min(1, 'Phiếu nhập phải có ít nhất 1 nguyên vật liệu'),
 });
 
+export const updatePurchaseReceiptSchema = z.object({
+  notes: z
+    .string()
+    .max(500)
+    .optional()
+    .nullable()
+    .or(z.literal(''))
+    .transform((v) => (v === undefined ? undefined : !v || v.trim() === '' ? null : v.trim())),
+});
+
 // 5. Điều chỉnh kiểm kê kho
 export const adjustMaterialStockSchema = z.object({
   materialId: z.string().uuid('Mã nguyên vật liệu không hợp lệ'),
@@ -142,4 +152,5 @@ export type UpdateMaterialDto = z.infer<typeof updateMaterialSchema>;
 export type CreateSupplierDto = z.infer<typeof createSupplierSchema>;
 export type UpdateSupplierDto = z.infer<typeof updateSupplierSchema>;
 export type CreatePurchaseReceiptDto = z.infer<typeof createPurchaseReceiptSchema>;
+export type UpdatePurchaseReceiptDto = z.infer<typeof updatePurchaseReceiptSchema>;
 export type AdjustMaterialStockDto = z.infer<typeof adjustMaterialStockSchema>;

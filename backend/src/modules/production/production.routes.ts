@@ -36,6 +36,20 @@ router.post(
   productionController.createOrder.bind(productionController)
 );
 
+router.patch(
+  '/production/:id',
+  authenticate,
+  requireRole('ADMIN'),
+  productionController.updateOrder.bind(productionController)
+);
+
+router.delete(
+  '/production/:id',
+  authenticate,
+  requireRole('ADMIN'),
+  productionController.deleteOrder.bind(productionController)
+);
+
 router.post(
   '/production/:id/start',
   authenticate,

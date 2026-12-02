@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { productionService } from './production.service';
 import {
   createProductionOrderSchema,
+  updateProductionOrderSchema,
   checkMaterialAvailabilitySchema,
   startProductionSchema,
   completeProductionSchema,
@@ -51,6 +52,25 @@ export class ProductionController {
       const parsed = createProductionOrderSchema.parse(req.body);
       const order = await productionService.createProductionOrder(parsed, req.user!.id);
       return sendSuccess(res, order, 'Tạo lệnh sản xuất thành công', 201);
+    } catch (error: any) {
+      return sendError(res, error.message, 400);
+    }
+  }
+
+  async updateOrder(req: Request, res: Response) {
+    try {
+      const parsed = updateProductionOrderSchema.parse(req.body);
+      const order = await productionService.updateProductionOrder(req.params.id, parsed, req.user!.id);
+      return sendSuccess(res, order, 'Cập nhật lệnh sản xuất thành công');
+    } catch (error: any) {
+      return sendError(res, error.message, 400);
+    }
+  }
+
+  async deleteOrder(req: Request, res: Response) {
+    try {
+      await productionService.deleteProductionOrder(req.params.id, req.user!.id);
+      return sendSuccess(res, null, 'Đã xóa lệnh sản xuất thành công');
     } catch (error: any) {
       return sendError(res, error.message, 400);
     }

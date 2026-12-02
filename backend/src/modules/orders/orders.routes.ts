@@ -33,6 +33,12 @@ router.patch(
   ordersController.updateCustomer.bind(ordersController)
 );
 
+router.delete(
+  '/customers/:id',
+  authenticate,
+  ordersController.deleteCustomer.bind(ordersController)
+);
+
 // ==========================================
 // 2. ĐƠN HÀNG & THANH TOÁN (ORDERS & PAYMENTS)
 // Cả Admin và Staff đều có quyền quản lý đơn hàng
@@ -54,6 +60,18 @@ router.post(
   '/orders',
   authenticate,
   ordersController.createOrder.bind(ordersController)
+);
+
+router.patch(
+  '/orders/:id',
+  authenticate,
+  ordersController.updateOrder.bind(ordersController)
+);
+
+router.delete(
+  '/orders/:id',
+  authenticate,
+  ordersController.deleteOrder.bind(ordersController)
 );
 
 router.patch(

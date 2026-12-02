@@ -9,4 +9,6 @@ usersRouter.use(authenticate, requireRole('ADMIN'));
 
 usersRouter.get('/', (req, res) => usersController.getUsers(req, res));
 usersRouter.post('/', (req, res) => usersController.createUser(req, res));
+usersRouter.patch('/:id', (req, res) => usersController.updateUser(req, res));
+usersRouter.delete('/:id', (req, res) => usersController.deleteUser(req, res));
 usersRouter.patch('/:id/status', (req, res) => usersController.toggleStatus(req, res));

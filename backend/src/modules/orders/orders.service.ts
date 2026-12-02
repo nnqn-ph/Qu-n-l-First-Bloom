@@ -3,6 +3,7 @@ import {
   CreateCustomerDto,
   UpdateCustomerDto,
   CreateOrderDto,
+  UpdateOrderDto,
   UpdateOrderStatusDto,
   AddPaymentDto,
   OrderFilterDto,
@@ -1034,6 +1035,269 @@ export class OrdersService {
     });
 
     return this.getOrderById(orderId);
+  }
+
+  /**
+   * Xóa mềm khách hàng (bảo vệ nếu khách hàng đang có đơn chưa hoàn tất)
+   */
+  async deleteCustomer(id: string, userId: string) {
+    const customer = await prisma.customer.findUnique({
+      where: { id },
+      include: {
+        orders: {
+          where: {
+            status: {
+              in: [
+                OrderStatus.PENDING,
+                OrderStatus.CONFIRMED,
+                OrderStatus.PROCESSING,
+                OrderStatus.READY,
+                OrderStatus.SHIPPING,
+              ],
+            },
+          },
+          select: { id: true, code: true },
+        },
+      },
+    });
+
+    if (!customer || customer.deletedAt !== null) {
+      throw new Error('Khách hàng không tồn tại');
+    }
+
+    if (customer.orders.length > 0) {
+      const activeCodes = customer.orders.map((o) => o.code).join(', ');
+      throw new Error(
+        `Không thể xóa khách hàng đang có đơn hàng chưa hoàn tất (${activeCodes}). Vui lòng hoàn thành hoặc hủy các đơn này trước.`
+      );
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.customer.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE_CUSTOMER',
+          entity: 'CUSTOMER',
+          entityId: id,
+          oldValues: customer,
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.CUSTOMER_UPDATED, {
+      entity: 'CUSTOMER',
+      action: 'DELETED',
+      timestamp: new Date().toISOString(),
+      data: { customerId: id },
+    });
+
+    return { success: true };
+  }
+
+  /**
+   * Sửa thông tin đơn hàng (địa chỉ, ngày hẹn giao, giảm giá, phí ship, ghi chú)
+   */
+  async updateOrder(id: string, dto: UpdateOrderDto, userId: string) {
+    const order = await prisma.order.findUnique({ where: { id } });
+    if (!order) {
+      throw new Error('Đơn hàng không tồn tại');
+    }
+
+    if (order.status === OrderStatus.COMPLETED || order.status === OrderStatus.CANCELLED) {
+      throw new Error('Không thể chỉnh sửa đơn hàng đã hoàn thành hoặc đã hủy');
+    }
+
+    const subtotal = Number(order.subtotal);
+    const paidAmount = Number(order.paidAmount);
+
+    let effectiveDiscount =
+      dto.discountAmount !== undefined ? dto.discountAmount : Number(order.discountAmount);
+    if (dto.discountType === 'PERCENT' && dto.discountValue !== undefined) {
+      if (dto.discountValue > 100) {
+        throw new Error('Phần trăm giảm giá không được vượt quá 100%');
+      }
+      effectiveDiscount = Math.round((subtotal * dto.discountValue) / 100);
+    }
+
+    if (effectiveDiscount > subtotal) {
+      throw new Error(
+        `Số tiền giảm giá (${effectiveDiscount.toLocaleString('vi-VN')} đ) không được vượt quá tiền hàng (${subtotal.toLocaleString('vi-VN')} đ)`
+      );
+    }
+
+    const newShipping =
+      dto.shippingFeeCollected !== undefined
+        ? dto.shippingFeeCollected
+        : Number(order.shippingFeeCollected);
+
+    const newTotal = subtotal - effectiveDiscount + newShipping;
+    if (paidAmount > newTotal) {
+      throw new Error(
+        `Tổng tiền đơn mới (${newTotal.toLocaleString('vi-VN')} đ) không thể nhỏ hơn số tiền khách đã thanh toán (${paidAmount.toLocaleString('vi-VN')} đ)`
+      );
+    }
+
+    const newRemaining = Math.max(0, newTotal - paidAmount);
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.order.update({
+        where: { id },
+        data: {
+          expectedDeliveryDate:
+            dto.expectedDeliveryDate === undefined
+              ? undefined
+              : dto.expectedDeliveryDate
+              ? new Date(dto.expectedDeliveryDate)
+              : null,
+          deliveryAddress: dto.deliveryAddress !== undefined ? dto.deliveryAddress : undefined,
+          discountAmount: effectiveDiscount,
+          shippingFeeCollected: newShipping,
+          totalAmount: newTotal,
+          remainingAmount: newRemaining,
+          notes: dto.notes !== undefined ? dto.notes : undefined,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'UPDATE_ORDER',
+          entity: 'ORDER',
+          entityId: id,
+          oldValues: {
+            totalAmount: Number(order.totalAmount),
+            discountAmount: Number(order.discountAmount),
+            shippingFeeCollected: Number(order.shippingFeeCollected),
+            deliveryAddress: order.deliveryAddress,
+          },
+          newValues: {
+            totalAmount: newTotal,
+            discountAmount: effectiveDiscount,
+            shippingFeeCollected: newShipping,
+            deliveryAddress: dto.deliveryAddress,
+          },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.ORDER_STATUS_CHANGED, {
+      entity: 'ORDER',
+      action: 'UPDATED',
+      timestamp: new Date().toISOString(),
+      data: { orderId: id, code: order.code },
+    });
+
+    return this.getOrderById(id);
+  }
+
+  /**
+   * Xóa đơn hàng (Chỉ cho phép xóa đơn chưa hoàn thành và chưa có thanh toán thực thu chưa hoàn, giải phóng hàng giữ chỗ)
+   */
+  async deleteOrder(id: string, userId: string) {
+    const order = await prisma.order.findUnique({
+      where: { id },
+      include: {
+        items: true,
+        payments: true,
+        productionOrders: true,
+      },
+    });
+
+    if (!order) {
+      throw new Error('Đơn hàng không tồn tại');
+    }
+
+    if (order.status === OrderStatus.COMPLETED) {
+      throw new Error('Không thể xóa đơn hàng đã hoàn thành xuất kho. Vui lòng giữ lại làm chứng từ.');
+    }
+
+    if (Number(order.paidAmount) > 0) {
+      throw new Error(
+        `Đơn hàng đã thu ${Number(order.paidAmount).toLocaleString('vi-VN')} đ. Vui lòng thực hiện hoàn tiền trước khi xóa hoặc hủy đơn để khớp sổ quỹ.`
+      );
+    }
+
+    const activeProd = order.productionOrders.find(
+      (po) => po.status === ProductionStatus.IN_PROGRESS || po.status === ProductionStatus.COMPLETED
+    );
+    if (activeProd) {
+      throw new Error(
+        `Đơn hàng đang gắn với Lệnh sản xuất ${activeProd.code} đã xuất nguyên liệu/hoàn thành. Vui lòng hủy lệnh sản xuất đó trước.`
+      );
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      // Nếu đơn chưa bị hủy -> giải phóng hàng giữ chỗ trong kho thành phẩm
+      if (order.status !== OrderStatus.CANCELLED) {
+        for (const item of order.items) {
+          const qty = Number(item.quantity);
+          const currentProdRows = await tx.$queryRaw<
+            Array<{ reserved_quantity: any; version: number }>
+          >`
+            SELECT reserved_quantity, version
+            FROM product_inventory
+            WHERE product_id = ${item.productId}
+            FOR UPDATE
+          `;
+          if (currentProdRows.length > 0) {
+            const currentReserved = Number(currentProdRows[0].reserved_quantity);
+            const version = currentProdRows[0].version;
+            await tx.productInventory.update({
+              where: { productId: item.productId },
+              data: {
+                reservedQuantity: Math.max(0, currentReserved - qty),
+                version: version + 1,
+              },
+            });
+          }
+        }
+      }
+
+      // Hủy/xóa các lệnh sản xuất PLANNED/DRAFT/CANCELLED gắn vào đơn
+      if (order.productionOrders.length > 0) {
+        await tx.productionOrder.deleteMany({
+          where: { linkedOrderId: id },
+        });
+      }
+
+      // Xóa các giao dịch sổ quỹ nếu đã hoàn (khi paidAmount == 0)
+      await tx.financialTransaction.deleteMany({
+        where: { sourceOrderId: id },
+      });
+
+      await tx.order.delete({ where: { id } });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE_ORDER',
+          entity: 'ORDER',
+          entityId: id,
+          oldValues: { code: order.code, status: order.status, totalAmount: Number(order.totalAmount) },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.ORDER_STATUS_CHANGED, {
+      entity: 'ORDER',
+      action: 'DELETED',
+      timestamp: new Date().toISOString(),
+      data: { orderId: id, code: order.code },
+    });
+
+    broadcastSyncEvent(WsEvent.PRODUCT_STOCK_CHANGED, {
+      entity: 'PRODUCT_INVENTORY',
+      action: 'STOCK_RELEASED',
+      timestamp: new Date().toISOString(),
+      data: { orderCode: order.code },
+    });
+
+    return { success: true };
   }
 }
 

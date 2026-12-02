@@ -19,8 +19,10 @@ import {
   AlertCircle, 
   ClipboardList,
   Eye,
-  Calculator
+  Calculator,
+  Check
 } from 'lucide-react';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface MaterialItem {
   id: string;
@@ -105,9 +107,20 @@ export const MaterialsPage: React.FC = () => {
   const [editingMaterial, setEditingMaterial] = useState<MaterialItem | null>(null);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState<SupplierItem | null>(null);
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [editingReceipt, setEditingReceipt] = useState<PurchaseReceiptItem | null>(null);
+  const [editReceiptNotes, setEditReceiptNotes] = useState('');
+  const [editReceiptError, setEditReceiptError] = useState<string | null>(null);
+
+  // Confirm delete states
+  const [confirmDeleteMaterial, setConfirmDeleteMaterial] = useState<MaterialItem | null>(null);
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<CategoryItem | null>(null);
+  const [confirmDeleteSupplier, setConfirmDeleteSupplier] = useState<SupplierItem | null>(null);
+  const [confirmDeleteReceipt, setConfirmDeleteReceipt] = useState<PurchaseReceiptItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Form states - Material
   const [matSku, setMatSku] = useState('');
@@ -122,6 +135,8 @@ export const MaterialsPage: React.FC = () => {
   // Form states - Category
   const [catName, setCatName] = useState('');
   const [catError, setCatError] = useState<string | null>(null);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [editingCatName, setEditingCatName] = useState('');
 
   // Form states - Supplier
   const [supName, setSupName] = useState('');
@@ -276,13 +291,15 @@ export const MaterialsPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['materials'] });
+      setConfirmDeleteMaterial(null);
+      setDeleteError(null);
     },
     onError: (err: any) => {
-      alert(err.response?.data?.message || 'Lỗi khi xóa nguyên vật liệu');
+      setDeleteError(err.response?.data?.message || 'Lỗi khi xóa nguyên vật liệu');
     },
   });
 
-  // Category Create
+  // Category Create / Update / Delete
   const createCategoryMutation = useMutation({
     mutationFn: async () => {
       const res = await api.post('/v1/material-categories', { name: catName.trim() });
@@ -298,7 +315,58 @@ export const MaterialsPage: React.FC = () => {
     },
   });
 
-  // Supplier Create
+  const updateCategoryMutation = useMutation({
+    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+      const res = await api.put(`/v1/material-categories/${id}`, { name });
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['material-categories'] });
+      queryClient.invalidateQueries({ queryKey: ['materials'] });
+      setEditingCatId(null);
+      setEditingCatName('');
+      setCatError(null);
+    },
+    onError: (err: any) => {
+      setCatError(err.response?.data?.message || 'Lỗi khi cập nhật danh mục');
+    },
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.delete(`/v1/material-categories/${id}`);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['material-categories'] });
+      setConfirmDeleteCat(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || 'Không thể xóa danh mục');
+    },
+  });
+
+  // Supplier Create / Update / Delete
+  const resetSupplierForm = () => {
+    setEditingSupplier(null);
+    setSupName('');
+    setSupPhone('');
+    setSupAddress('');
+    setSupNotes('');
+    setSupError(null);
+  };
+
+  const openEditSupplier = (s: SupplierItem) => {
+    setEditingSupplier(s);
+    setSupName(s.name);
+    setSupPhone(s.phone || '');
+    setSupAddress(s.address || '');
+    setSupNotes(s.notes || '');
+    setSupError(null);
+    setSupplierModalOpen(true);
+  };
+
   const createSupplierMutation = useMutation({
     mutationFn: async () => {
       if (supPhone.trim()) {
@@ -313,24 +381,44 @@ export const MaterialsPage: React.FC = () => {
       if (supPhone.trim()) payload.phone = supPhone.trim();
       if (supAddress.trim()) payload.address = supAddress.trim();
       if (supNotes.trim()) payload.notes = supNotes.trim();
+      if (editingSupplier) {
+        const res = await api.put(`/v1/suppliers/${editingSupplier.id}`, {
+          name: supName.trim(),
+          phone: supPhone.trim() || null,
+          address: supAddress.trim() || null,
+          notes: supNotes.trim() || null,
+        });
+        return res.data;
+      }
       const res = await api.post('/v1/suppliers', payload);
       return res.data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['suppliers'] });
       setSupplierModalOpen(false);
-      setSupName('');
-      setSupPhone('');
-      setSupAddress('');
-      setSupNotes('');
-      setSupError(null);
+      resetSupplierForm();
     },
     onError: (err: any) => {
-      setSupError(err.response?.data?.message || 'Lỗi tạo nhà cung cấp');
+      setSupError(err.response?.data?.message || err.message || 'Lỗi lưu nhà cung cấp');
     },
   });
 
-  // Purchase Receipt Create
+  const deleteSupplierMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.delete(`/v1/suppliers/${id}`);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      setConfirmDeleteSupplier(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || 'Không thể xóa nhà cung cấp');
+    },
+  });
+
+  // Purchase Receipt Create / Update / Delete
   const createPurchaseReceiptMutation = useMutation({
     mutationFn: async () => {
       const validItems = receiptLines
@@ -362,6 +450,43 @@ export const MaterialsPage: React.FC = () => {
     },
     onError: (err: any) => {
       setReceiptError(err.response?.data?.message || 'Lỗi khi tạo phiếu nhập kho');
+    },
+  });
+
+  const updateReceiptMutation = useMutation({
+    mutationFn: async ({ id, notes }: { id: string; notes: string | null }) => {
+      const res = await api.put(`/v1/purchase-receipts/${id}`, { notes });
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['purchase-receipts'] });
+      queryClient.invalidateQueries({ queryKey: ['purchase-receipt-detail'] });
+      setEditingReceipt(null);
+      setEditReceiptError(null);
+    },
+    onError: (err: any) => {
+      setEditReceiptError(err.response?.data?.message || 'Lỗi khi cập nhật phiếu nhập kho');
+    },
+  });
+
+  const deleteReceiptMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.delete(`/v1/purchase-receipts/${id}`);
+      return res.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['purchase-receipts'] });
+      queryClient.invalidateQueries({ queryKey: ['materials'] });
+      queryClient.invalidateQueries({ queryKey: ['material-ledger'] });
+      queryClient.invalidateQueries({ queryKey: ['financial-transactions'] });
+      if (selectedReceiptId === confirmDeleteReceipt?.id) {
+        setSelectedReceiptId(null);
+      }
+      setConfirmDeleteReceipt(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || 'Không thể xóa phiếu nhập kho');
     },
   });
 
@@ -795,9 +920,8 @@ export const MaterialsPage: React.FC = () => {
                             {m.inventory.quantity === 0 && (
                               <button
                                 onClick={() => {
-                                  if (confirm(`Bạn có chắc muốn xóa nguyên vật liệu ${m.name}?`)) {
-                                    deleteMaterialMutation.mutate(m.id);
-                                  }
+                                  setDeleteError(null);
+                                  setConfirmDeleteMaterial(m);
                                 }}
                                 className="p-1.5 rounded-lg text-rose-600 hover:text-rose-800 hover:bg-rose-50 transition-colors"
                                 title="Xóa NVL"
@@ -887,13 +1011,36 @@ export const MaterialsPage: React.FC = () => {
                           {r.createdBy.fullName}
                         </td>
                         <td className="py-3.5 px-4 sm:px-6 text-right">
-                          <button
-                            onClick={() => setSelectedReceiptId(r.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium bg-sage-50 hover:bg-sage-100 text-sage-800 border border-sage-200 transition-colors"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Xem</span>
-                          </button>
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => setSelectedReceiptId(r.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium bg-sage-50 hover:bg-sage-100 text-sage-800 border border-sage-200 transition-colors"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Xem</span>
+                            </button>
+                            <button
+                              onClick={() => {
+                                setEditingReceipt(r);
+                                setEditReceiptNotes(r.notes || '');
+                                setEditReceiptError(null);
+                              }}
+                              className="p-1.5 rounded-lg text-forest-600 hover:bg-cream-200 transition"
+                              title="Sửa ghi chú phiếu nhập"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                setDeleteError(null);
+                                setConfirmDeleteReceipt(r);
+                              }}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition"
+                              title="Xóa phiếu nhập & hoàn tác tồn kho"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -914,7 +1061,10 @@ export const MaterialsPage: React.FC = () => {
                 Danh sách nhà cung cấp đối tác ({suppliers.length})
               </span>
               <button
-                onClick={() => setSupplierModalOpen(true)}
+                onClick={() => {
+                  resetSupplierForm();
+                  setSupplierModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-semibold shadow-sm"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -932,18 +1082,19 @@ export const MaterialsPage: React.FC = () => {
                     <th className="py-3.5 px-4 text-center">Số lần nhập</th>
                     <th className="py-3.5 px-4 text-right">Tổng tiền nhập hàng</th>
                     <th className="py-3.5 px-4">Ghi chú</th>
+                    <th className="py-3.5 px-4 sm:px-6 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-sage-100">
                   {isLoadingSuppliers ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-forest-500">
+                      <td colSpan={7} className="py-8 text-center text-forest-500">
                         Đang tải danh sách nhà cung cấp...
                       </td>
                     </tr>
                   ) : suppliers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-8 text-center text-forest-500">
+                      <td colSpan={7} className="py-8 text-center text-forest-500">
                         Chưa có nhà cung cấp nào được tạo.
                       </td>
                     </tr>
@@ -963,6 +1114,27 @@ export const MaterialsPage: React.FC = () => {
                           {formatCurrency(s.totalPurchasedAmount)}
                         </td>
                         <td className="py-3.5 px-4 text-forest-500 max-w-xs truncate">{s.notes || '-'}</td>
+                        <td className="py-3.5 px-4 sm:px-6 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => openEditSupplier(s)}
+                              className="p-1.5 rounded-lg text-forest-600 hover:bg-cream-200 transition"
+                              title="Sửa nhà cung cấp"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                setDeleteError(null);
+                                setConfirmDeleteSupplier(s);
+                              }}
+                              className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 transition"
+                              title="Xóa nhà cung cấp"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
                       </tr>
                     ))
                   )}
@@ -1767,18 +1939,84 @@ export const MaterialsPage: React.FC = () => {
                 </button>
               </form>
 
-              <div className="space-y-2 max-h-48 overflow-y-auto">
+              <div className="space-y-2 max-h-56 overflow-y-auto">
                 <div className="text-xs font-semibold text-forest-700">Các nhóm hiện có:</div>
                 {categories.map((c) => (
                   <div
                     key={c.id}
-                    className="p-2.5 rounded-xl border border-sage-200 flex items-center justify-between text-xs"
+                    className="p-2.5 rounded-xl border border-sage-200 flex items-center justify-between gap-2 text-xs"
                   >
-                    <div>
-                      <span className="font-semibold text-forest-900">{c.name}</span>
-                      <code className="text-[10px] text-sage-700 ml-2">({c.code})</code>
-                    </div>
-                    <span className="text-[11px] text-forest-500">{c._count.materials} loại NVL</span>
+                    {editingCatId === c.id ? (
+                      <div className="flex-1 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={editingCatName}
+                          onChange={(e) => setEditingCatName(e.target.value)}
+                          className="flex-1 px-2.5 py-1 bg-white border border-sage-400 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-sage-500"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!editingCatName.trim()) {
+                              setCatError('Tên danh mục không được để trống');
+                              return;
+                            }
+                            updateCategoryMutation.mutate({ id: c.id, name: editingCatName.trim() });
+                          }}
+                          disabled={updateCategoryMutation.isPending}
+                          className="p-1 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                          title="Lưu"
+                        >
+                          <Check className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCatId(null);
+                            setEditingCatName('');
+                          }}
+                          className="p-1 text-forest-500 hover:bg-cream-200 rounded-lg transition"
+                          title="Hủy"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <span className="font-semibold text-forest-900">{c.name}</span>
+                          <span className="text-[11px] text-forest-500 ml-2">
+                            ({c._count.materials} loại NVL)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCatId(c.id);
+                              setEditingCatName(c.name);
+                              setCatError(null);
+                            }}
+                            className="p-1 text-forest-600 hover:bg-cream-200 rounded-lg transition"
+                            title="Sửa nhóm"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setConfirmDeleteCat(c);
+                            }}
+                            className="p-1 text-rose-500 hover:bg-rose-50 rounded-lg transition"
+                            title="Xóa nhóm"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1797,14 +2035,22 @@ export const MaterialsPage: React.FC = () => {
       )}
 
       {/* ============================================================== */}
-      {/* MODAL 6: THÊM NHÀ CUNG CẤP                                     */}
+      {/* MODAL 6: THÊM / SỬA NHÀ CUNG CẤP                               */}
       {/* ============================================================== */}
       {supplierModalOpen && isAdmin && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-forest-900/40 backdrop-blur-sm animate-in fade-in">
           <div className="bg-white rounded-3xl max-w-md w-full border border-sage-200 shadow-2xl overflow-hidden">
             <div className="p-6 border-b border-sage-100 flex items-center justify-between bg-cream-50">
-              <h3 className="font-serif text-base font-bold text-forest-900">Thêm Nhà Cung Cấp Đối Tác</h3>
-              <button onClick={() => setSupplierModalOpen(false)} className="p-1.5 text-forest-500">
+              <h3 className="font-serif text-base font-bold text-forest-900">
+                {editingSupplier ? 'Chỉnh sửa Nhà Cung Cấp' : 'Thêm Nhà Cung Cấp Đối Tác'}
+              </h3>
+              <button
+                onClick={() => {
+                  setSupplierModalOpen(false);
+                  resetSupplierForm();
+                }}
+                className="p-1.5 text-forest-500"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1881,7 +2127,10 @@ export const MaterialsPage: React.FC = () => {
               <div className="pt-2 border-t border-sage-100 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setSupplierModalOpen(false)}
+                  onClick={() => {
+                    setSupplierModalOpen(false);
+                    resetSupplierForm();
+                  }}
                   className="px-4 py-2 rounded-xl text-xs font-medium text-forest-600 hover:bg-sage-100"
                 >
                   Hủy
@@ -1891,13 +2140,174 @@ export const MaterialsPage: React.FC = () => {
                   disabled={createSupplierMutation.isPending}
                   className="px-5 py-2 rounded-xl text-xs font-semibold bg-sage-600 text-white hover:bg-sage-700 disabled:opacity-60"
                 >
-                  {createSupplierMutation.isPending ? 'Đang tạo...' : 'Tạo nhà cung cấp'}
+                  {createSupplierMutation.isPending
+                    ? 'Đang lưu...'
+                    : editingSupplier
+                    ? 'Lưu thay đổi'
+                    : 'Tạo nhà cung cấp'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* ============================================================== */}
+      {/* MODAL 7: SỬA GHI CHÚ PHIẾU NHẬP KHO                            */}
+      {/* ============================================================== */}
+      {editingReceipt && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-forest-900/40 backdrop-blur-sm animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-md w-full border border-sage-200 shadow-2xl overflow-hidden">
+            <div className="p-6 border-b border-sage-100 flex items-center justify-between bg-cream-50">
+              <div>
+                <h3 className="font-serif text-base font-bold text-forest-900">
+                  Sửa Phiếu Nhập Kho {editingReceipt.code}
+                </h3>
+                <p className="text-[11px] text-forest-600">
+                  NCC: {editingReceipt.supplier.name} • {formatCurrency(editingReceipt.totalAmount)}
+                </p>
+              </div>
+              <button
+                onClick={() => setEditingReceipt(null)}
+                className="p-1.5 text-forest-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                updateReceiptMutation.mutate({
+                  id: editingReceipt.id,
+                  notes: editReceiptNotes.trim() || null,
+                });
+              }}
+              className="p-6 space-y-4"
+            >
+              {editReceiptError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+                  {editReceiptError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-forest-800 mb-1">
+                  Ghi chú phiếu nhập kho
+                </label>
+                <textarea
+                  rows={3}
+                  value={editReceiptNotes}
+                  onChange={(e) => setEditReceiptNotes(e.target.value)}
+                  placeholder="Nhập ghi chú phiếu nhập..."
+                  className="w-full px-3 py-2 text-xs bg-cream-50/50 border border-sage-200 rounded-xl"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-sage-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingReceipt(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-medium text-forest-600 hover:bg-sage-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={updateReceiptMutation.isPending}
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-sage-600 text-white hover:bg-sage-700 disabled:opacity-60"
+                >
+                  {updateReceiptMutation.isPending ? 'Đang lưu...' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteMaterial}
+        title="Xác nhận xóa nguyên vật liệu"
+        message={
+          confirmDeleteMaterial
+            ? `Bạn có chắc chắn muốn xóa nguyên vật liệu "${confirmDeleteMaterial.name}" (${confirmDeleteMaterial.sku})?`
+            : ''
+        }
+        isLoading={deleteMaterialMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteMaterial) {
+            deleteMaterialMutation.mutate(confirmDeleteMaterial.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteMaterial(null);
+          setDeleteError(null);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteCat}
+        title="Xác nhận xóa nhóm nguyên vật liệu"
+        message={
+          confirmDeleteCat
+            ? `Bạn có chắc chắn muốn xóa nhóm danh mục "${confirmDeleteCat.name}"?`
+            : ''
+        }
+        isLoading={deleteCategoryMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteCat) {
+            deleteCategoryMutation.mutate(confirmDeleteCat.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteCat(null);
+          setDeleteError(null);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteSupplier}
+        title="Xác nhận xóa nhà cung cấp"
+        message={
+          confirmDeleteSupplier
+            ? `Bạn có chắc chắn muốn xóa nhà cung cấp "${confirmDeleteSupplier.name}"?`
+            : ''
+        }
+        isLoading={deleteSupplierMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteSupplier) {
+            deleteSupplierMutation.mutate(confirmDeleteSupplier.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteSupplier(null);
+          setDeleteError(null);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteReceipt}
+        title="Xác nhận xóa phiếu nhập kho"
+        message={
+          confirmDeleteReceipt
+            ? `Bạn có chắc chắn muốn xóa phiếu nhập kho ${confirmDeleteReceipt.code}?\nHệ thống sẽ tự động trừ lại số lượng nguyên vật liệu đã nhập vào kho và xóa giao dịch sổ quỹ tương ứng.`
+            : ''
+        }
+        isLoading={deleteReceiptMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteReceipt) {
+            deleteReceiptMutation.mutate(confirmDeleteReceipt.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteReceipt(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 };

@@ -11,6 +11,7 @@ import {
   Truck,
   DollarSign,
   CreditCard,
+  Edit3,
   Trash2,
   X,
   AlertCircle,
@@ -18,6 +19,7 @@ import {
   Calendar,
   Phone,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface OrderListItem {
   id: string;
@@ -95,6 +97,19 @@ export function OrdersPage() {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [editingOrder, setEditingOrder] = useState<OrderListItem | OrderDetail | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    expectedDeliveryDate: '',
+    deliveryAddress: '',
+    discountType: 'AMOUNT' as 'AMOUNT' | 'PERCENT',
+    discountValue: 0,
+    shippingFeeCollected: 0,
+    notes: '',
+  });
+  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<OrderListItem | OrderDetail | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Quick Customer Option
   const [isNewCustomer, setIsNewCustomer] = useState(false);
@@ -222,6 +237,89 @@ export function OrdersPage() {
       alert(err.response?.data?.message || err.message || 'Lỗi khi ghi nhận thanh toán');
     },
   });
+
+  const updateOrderMutation = useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+      return api.patch(`/orders/${id}`, payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['order-detail'] });
+      setEditingOrder(null);
+      setEditError(null);
+    },
+    onError: (err: any) => {
+      setEditError(err.response?.data?.message || err.message || 'Lỗi khi cập nhật đơn hàng');
+    },
+  });
+
+  const deleteOrderMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return api.delete(`/orders/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      queryClient.invalidateQueries({ queryKey: ['product-inventory'] });
+      queryClient.invalidateQueries({ queryKey: ['production-orders'] });
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+      if (selectedOrderId === confirmDeleteOrder?.id) {
+        setSelectedOrderId(null);
+      }
+      setConfirmDeleteOrder(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || err.message || 'Không thể xóa đơn hàng');
+    },
+  });
+
+  const handleOpenEditOrder = (order: OrderListItem | OrderDetail) => {
+    setEditingOrder(order);
+    setEditForm({
+      expectedDeliveryDate: order.expectedDeliveryDate
+        ? new Date(order.expectedDeliveryDate).toISOString().slice(0, 16)
+        : '',
+      deliveryAddress: order.deliveryAddress || '',
+      discountType: 'AMOUNT',
+      discountValue: order.discountAmount || 0,
+      shippingFeeCollected: order.shippingFeeCollected || 0,
+      notes: order.notes || '',
+    });
+    setEditError(null);
+  };
+
+  const handleSubmitEditOrder = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder) return;
+    setEditError(null);
+
+    const subtotal = editingOrder.subtotal || 0;
+    let computedDiscount = Number(editForm.discountValue) || 0;
+    if (editForm.discountType === 'PERCENT') {
+      if (computedDiscount < 0 || computedDiscount > 100) {
+        setEditError('Phần trăm giảm giá phải từ 0% đến 100%');
+        return;
+      }
+      computedDiscount = Math.round((subtotal * computedDiscount) / 100);
+    }
+    computedDiscount = Math.max(0, Math.min(subtotal, computedDiscount));
+
+    updateOrderMutation.mutate({
+      id: editingOrder.id,
+      payload: {
+        expectedDeliveryDate: editForm.expectedDeliveryDate
+          ? new Date(editForm.expectedDeliveryDate).toISOString()
+          : null,
+        deliveryAddress: editForm.deliveryAddress.trim() || null,
+        discountType: editForm.discountType,
+        discountValue: Number(editForm.discountValue) || 0,
+        discountAmount: computedDiscount,
+        shippingFeeCollected: Number(editForm.shippingFeeCollected) || 0,
+        notes: editForm.notes.trim() || null,
+      },
+    });
+  };
 
   // Helpers
   const resetCreateForm = () => {
@@ -666,13 +764,36 @@ export function OrdersPage() {
                     </td>
 
                     <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={() => setSelectedOrderId(o.id)}
-                        className="px-3 py-1.5 rounded-xl border border-sage-300 hover:bg-cream-100 text-forest-700 text-xs font-medium inline-flex items-center gap-1 transition"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-sage-600" />
-                        Xem chi tiết
-                      </button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          onClick={() => setSelectedOrderId(o.id)}
+                          className="px-3 py-1.5 rounded-xl border border-sage-300 hover:bg-cream-100 text-forest-700 text-xs font-medium inline-flex items-center gap-1 transition"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-sage-600" />
+                          Xem
+                        </button>
+                        {o.status !== 'COMPLETED' && o.status !== 'CANCELLED' && (
+                          <button
+                            onClick={() => handleOpenEditOrder(o)}
+                            className="p-1.5 rounded-xl border border-sage-200 hover:bg-cream-100 text-forest-600 transition"
+                            title="Sửa đơn hàng"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {o.status !== 'COMPLETED' && o.paidAmount === 0 && (
+                          <button
+                            onClick={() => {
+                              setDeleteError(null);
+                              setConfirmDeleteOrder(o);
+                            }}
+                            className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
+                            title="Xóa đơn hàng"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -1541,6 +1662,163 @@ export function OrdersPage() {
           </div>
         </div>
       )}
+
+      {/* Edit Order Modal */}
+      {editingOrder && (
+        <div className="fixed inset-0 bg-forest-950/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-sage-200 shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <div className="p-6 border-b border-sage-200 flex items-center justify-between">
+              <div>
+                <h3 className="font-serif font-bold text-lg text-forest-900">
+                  Chỉnh sửa Đơn hàng {editingOrder.code}
+                </h3>
+                <p className="text-xs text-forest-500">
+                  Khách: {editingOrder.customer.fullName} ({editingOrder.customer.phone})
+                </p>
+              </div>
+              <button
+                onClick={() => setEditingOrder(null)}
+                className="p-2 text-forest-400 hover:text-forest-700 rounded-xl hover:bg-cream-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitEditOrder} className="p-6 space-y-4">
+              {editError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-forest-700 mb-1">
+                  Ngày giờ dự kiến giao hàng
+                </label>
+                <input
+                  type="datetime-local"
+                  value={editForm.expectedDeliveryDate}
+                  onChange={(e) => setEditForm({ ...editForm, expectedDeliveryDate: e.target.value })}
+                  className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-forest-700 mb-1">
+                  Địa chỉ giao hàng
+                </label>
+                <input
+                  type="text"
+                  value={editForm.deliveryAddress}
+                  onChange={(e) => setEditForm({ ...editForm, deliveryAddress: e.target.value })}
+                  placeholder="Nhập địa chỉ nhận hoa..."
+                  className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-forest-700 mb-1">
+                    Giảm giá
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      value={editForm.discountType}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          discountType: e.target.value as 'AMOUNT' | 'PERCENT',
+                          discountValue: 0,
+                        })
+                      }
+                      className="px-2 py-2 bg-cream-50 border border-sage-300 rounded-xl text-xs font-medium"
+                    >
+                      <option value="AMOUNT">VNĐ</option>
+                      <option value="PERCENT">%</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="0"
+                      max={editForm.discountType === 'PERCENT' ? 100 : undefined}
+                      value={editForm.discountValue}
+                      onChange={(e) => setEditForm({ ...editForm, discountValue: Number(e.target.value) })}
+                      className="flex-1 min-w-0 px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-forest-700 mb-1">
+                    Phí vận chuyển thu khách (VNĐ)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={editForm.shippingFeeCollected}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, shippingFeeCollected: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-forest-700 mb-1">
+                  Ghi chú đơn hàng
+                </label>
+                <textarea
+                  rows={2}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  placeholder="Ghi chú nội dung thiệp, màu giấy gói..."
+                  className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-sage-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrder(null)}
+                  className="px-4 py-2 rounded-xl border border-sage-300 text-forest-700 hover:bg-cream-100 font-medium text-sm transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={updateOrderMutation.isPending}
+                  className="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-medium text-sm transition shadow-sm disabled:opacity-50"
+                >
+                  {updateOrderMutation.isPending ? 'Đang lưu...' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteOrder}
+        title="Xác nhận xóa đơn hàng"
+        message={
+          confirmDeleteOrder
+            ? `Bạn có chắc chắn muốn xóa đơn hàng ${confirmDeleteOrder.code} của khách hàng "${confirmDeleteOrder.customer.fullName}"?\nTồn kho đang giữ chỗ (nếu có) và lệnh sản xuất chưa thực hiện sẽ được giải phóng.`
+            : ''
+        }
+        isLoading={deleteOrderMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteOrder) {
+            deleteOrderMutation.mutate(confirmDeleteOrder.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteOrder(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 }

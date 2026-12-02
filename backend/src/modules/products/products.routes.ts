@@ -102,6 +102,20 @@ router.post(
 );
 
 router.patch(
+  '/recipes/:id',
+  authenticate,
+  requireRole('ADMIN'),
+  productsController.updateRecipe.bind(productsController)
+);
+
+router.delete(
+  '/recipes/:id',
+  authenticate,
+  requireRole('ADMIN'),
+  productsController.deleteRecipe.bind(productsController)
+);
+
+router.patch(
   '/products/:productId/recipes/:recipeId/activate',
   authenticate,
   requireRole('ADMIN'),

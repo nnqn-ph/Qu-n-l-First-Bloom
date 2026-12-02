@@ -109,6 +109,33 @@ export const createOrderSchema = z
     }
   );
 
+export const updateOrderSchema = z.object({
+  expectedDeliveryDate: z
+    .string()
+    .optional()
+    .nullable()
+    .or(z.literal(''))
+    .transform((v) => (v === undefined ? undefined : !v || v.trim() === '' ? null : v.trim())),
+  deliveryAddress: z
+    .string()
+    .max(255)
+    .optional()
+    .nullable()
+    .or(z.literal(''))
+    .transform((v) => (v === undefined ? undefined : !v || v.trim() === '' ? null : v.trim())),
+  discountType: z.enum(['AMOUNT', 'PERCENT']).optional(),
+  discountValue: z.coerce.number().min(0, 'Giá trị giảm giá không được âm').optional(),
+  discountAmount: z.coerce.number().min(0, 'Giảm giá đơn hàng không được âm').optional(),
+  shippingFeeCollected: z.coerce.number().min(0, 'Phí ship thu khách không được âm').optional(),
+  notes: z
+    .string()
+    .max(500)
+    .optional()
+    .nullable()
+    .or(z.literal(''))
+    .transform((v) => (v === undefined ? undefined : !v || v.trim() === '' ? null : v.trim())),
+});
+
 export const updateOrderStatusSchema = z.object({
   status: z.nativeEnum(OrderStatus, {
     errorMap: () => ({ message: 'Trạng thái đơn hàng không hợp lệ' }),
@@ -138,6 +165,7 @@ export type UpdateCustomerDto = z.infer<typeof updateCustomerSchema>;
 export type CustomerFilterDto = z.infer<typeof customerFilterSchema>;
 export type OrderItemDto = z.infer<typeof orderItemSchema>;
 export type CreateOrderDto = z.infer<typeof createOrderSchema>;
+export type UpdateOrderDto = z.infer<typeof updateOrderSchema>;
 export type UpdateOrderStatusDto = z.infer<typeof updateOrderStatusSchema>;
 export type AddPaymentDto = z.infer<typeof addPaymentSchema>;
 export type OrderFilterDto = z.infer<typeof orderFilterSchema>;

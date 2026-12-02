@@ -16,6 +16,7 @@ import {
   createSupplierSchema, 
   updateSupplierSchema, 
   createPurchaseReceiptSchema,
+  updatePurchaseReceiptSchema,
   adjustMaterialStockSchema
 } from './materials.dto';
 import { sendSuccess, sendError } from '../../common/response';
@@ -194,7 +195,26 @@ export class MaterialsController {
       const receipt = await materialsService.createPurchaseReceipt(validated, userId);
       return sendSuccess(res, receipt, 'Tạo phiếu nhập kho và tính giá vốn MWAC thành công', 201);
     } catch (error: any) {
-      return sendError(res, error.message, 400);
+      return sendError(res, getErrorMessage(error), 400);
+    }
+  }
+
+  async updatePurchaseReceipt(req: Request, res: Response) {
+    try {
+      const validated = updatePurchaseReceiptSchema.parse(req.body);
+      const updated = await materialsService.updatePurchaseReceipt(req.params.id, validated, req.user!.id);
+      return sendSuccess(res, updated, 'Cập nhật phiếu nhập kho thành công');
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
+    }
+  }
+
+  async deletePurchaseReceipt(req: Request, res: Response) {
+    try {
+      await materialsService.deletePurchaseReceipt(req.params.id, req.user!.id);
+      return sendSuccess(res, null, 'Đã xóa phiếu nhập kho và hoàn tác tồn kho thành công');
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
     }
   }
 

@@ -13,12 +13,14 @@ import {
   Sparkles,
   Flower2,
   Boxes,
+  Edit3,
   Trash2,
   TrendingUp,
   TrendingDown,
   X,
   AlertCircle,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface RecipeListItem {
   id: string;
@@ -103,6 +105,9 @@ export function RecipesPage() {
 
   // Modal State
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingRecipe, setEditingRecipe] = useState<RecipeDetail | null>(null);
+  const [confirmDeleteRecipe, setConfirmDeleteRecipe] = useState<RecipeDetail | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Recipe Builder Form State
@@ -215,6 +220,38 @@ export function RecipesPage() {
     },
   });
 
+  const updateRecipeMutation = useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload: any }) => {
+      return api.patch(`/recipes/${id}`, payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['recipes'] });
+      queryClient.invalidateQueries({ queryKey: ['recipe-detail'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      setIsCreateModalOpen(false);
+      resetBuilderForm();
+    },
+    onError: (err: any) => {
+      setFormError(err.response?.data?.message || err.message || 'Lỗi khi cập nhật công thức');
+    },
+  });
+
+  const deleteRecipeMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return api.delete(`/recipes/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['recipes'] });
+      queryClient.invalidateQueries({ queryKey: ['products'] });
+      setSelectedRecipeId(null);
+      setConfirmDeleteRecipe(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || err.message || 'Không thể xóa công thức');
+    },
+  });
+
   const setActiveRecipeMutation = useMutation({
     mutationFn: async ({ productId, recipeId }: { productId: string; recipeId: string }) => {
       return api.patch(`/products/${productId}/recipes/${recipeId}/activate`);
@@ -231,6 +268,7 @@ export function RecipesPage() {
 
   // Builder Helpers
   const resetBuilderForm = () => {
+    setEditingRecipe(null);
     setBuilderProductId(products[0]?.id || '');
     setBuilderRecipeName('');
     setBuilderNotes('');
@@ -257,6 +295,24 @@ export function RecipesPage() {
       setBuilderProductId(products[0].id);
       setBuilderRecipeName(`Công thức chuẩn: ${products[0].name}`);
     }
+    setIsCreateModalOpen(true);
+  };
+
+  const handleOpenEditRecipe = (detail: RecipeDetail) => {
+    setEditingRecipe(detail);
+    setBuilderProductId(detail.productId);
+    setBuilderRecipeName(detail.name);
+    setBuilderNotes(detail.notes || '');
+    setBuilderItems(
+      detail.items.map((it) => ({
+        itemType: it.itemType,
+        materialId: it.itemType === 'MATERIAL' ? it.materialId : undefined,
+        subProductId: it.itemType === 'SUB_PRODUCT' ? it.subProductId : undefined,
+        quantity: it.quantity,
+        lossRate: it.lossRate,
+      }))
+    );
+    setFormError(null);
     setIsCreateModalOpen(true);
   };
 
@@ -326,13 +382,25 @@ export function RecipesPage() {
       return;
     }
 
-    createRecipeMutation.mutate({
-      productId: builderProductId,
-      name: builderRecipeName.trim(),
-      notes: builderNotes.trim() || undefined,
-      isActive: true,
-      items: builderItems,
-    });
+    if (editingRecipe) {
+      updateRecipeMutation.mutate({
+        id: editingRecipe.id,
+        payload: {
+          name: builderRecipeName.trim(),
+          notes: builderNotes.trim() || null,
+          isActive: editingRecipe.isActive,
+          items: builderItems,
+        },
+      });
+    } else {
+      createRecipeMutation.mutate({
+        productId: builderProductId,
+        name: builderRecipeName.trim(),
+        notes: builderNotes.trim() || undefined,
+        isActive: true,
+        items: builderItems,
+      });
+    }
   };
 
   // Metrics
@@ -528,7 +596,7 @@ export function RecipesPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   {!recipeDetail.isActive && (
                     <button
                       onClick={() =>
@@ -542,6 +610,23 @@ export function RecipesPage() {
                       Kích hoạt làm bản chuẩn
                     </button>
                   )}
+                  <button
+                    onClick={() => handleOpenEditRecipe(recipeDetail)}
+                    className="px-3 py-2 rounded-xl border border-sage-300 bg-white hover:bg-cream-100 text-forest-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 text-sage-700" />
+                    Sửa công thức
+                  </button>
+                  <button
+                    onClick={() => {
+                      setDeleteError(null);
+                      setConfirmDeleteRecipe(recipeDetail);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa
+                  </button>
                   <button
                     onClick={() => handleOpenBuilder(recipeDetail.productId)}
                     className="px-3.5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white text-xs font-semibold transition shadow-sm"
@@ -724,7 +809,9 @@ export function RecipesPage() {
               <div className="flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-sage-600" />
                 <h3 className="font-serif font-bold text-lg text-forest-900">
-                  Thiết lập Công thức Định mức (BOM Builder)
+                  {editingRecipe
+                    ? `Chỉnh sửa Công thức (v${editingRecipe.version})`
+                    : 'Thiết lập Công thức Định mức (BOM Builder)'}
                 </h3>
               </div>
               <button
@@ -751,6 +838,7 @@ export function RecipesPage() {
                   </label>
                   <select
                     value={builderProductId}
+                    disabled={!!editingRecipe}
                     onChange={(e) => {
                       setBuilderProductId(e.target.value);
                       const prod = products.find((p) => p.id === e.target.value);
@@ -758,7 +846,7 @@ export function RecipesPage() {
                         setBuilderRecipeName(`Công thức chuẩn: ${prod.name}`);
                       }
                     }}
-                    className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sage-500 text-forest-800"
+                    className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sage-500 text-forest-800 disabled:opacity-60"
                     required
                   >
                     <option value="" disabled>
@@ -997,16 +1085,41 @@ export function RecipesPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={createRecipeMutation.isPending}
+                  disabled={createRecipeMutation.isPending || updateRecipeMutation.isPending}
                   className="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-medium text-sm transition shadow-sm disabled:opacity-50"
                 >
-                  {createRecipeMutation.isPending ? 'Đang lưu...' : 'Lưu công thức định mức'}
+                  {createRecipeMutation.isPending || updateRecipeMutation.isPending
+                    ? 'Đang lưu...'
+                    : editingRecipe
+                    ? 'Lưu thay đổi'
+                    : 'Lưu công thức định mức'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteRecipe}
+        title="Xác nhận xóa công thức BOM"
+        message={
+          confirmDeleteRecipe
+            ? `Bạn có chắc chắn muốn xóa công thức "${confirmDeleteRecipe.name}" (v${confirmDeleteRecipe.version}) của sản phẩm "${confirmDeleteRecipe.product.name}"?`
+            : ''
+        }
+        isLoading={deleteRecipeMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteRecipe) {
+            deleteRecipeMutation.mutate(confirmDeleteRecipe.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteRecipe(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 }

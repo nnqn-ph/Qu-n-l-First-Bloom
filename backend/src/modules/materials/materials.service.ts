@@ -7,6 +7,7 @@ import {
   CreateSupplierDto, 
   UpdateSupplierDto, 
   CreatePurchaseReceiptDto,
+  UpdatePurchaseReceiptDto,
   AdjustMaterialStockDto
 } from './materials.dto';
 import { broadcastSyncEvent, WsEvent } from '../../websocket/socket.server';
@@ -682,6 +683,158 @@ export class MaterialsService {
     });
 
     return createdReceipt;
+  }
+
+  /**
+   * Sửa ghi chú phiếu nhập kho
+   */
+  async updatePurchaseReceipt(id: string, dto: UpdatePurchaseReceiptDto, userId: string) {
+    const receipt = await prisma.purchaseReceipt.findUnique({ where: { id } });
+    if (!receipt) {
+      throw new Error('Phiếu nhập kho không tồn tại');
+    }
+
+    const updated = await prisma.purchaseReceipt.update({
+      where: { id },
+      data: {
+        notes: dto.notes !== undefined ? dto.notes : undefined,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId,
+        action: 'UPDATE_PURCHASE_RECEIPT',
+        entity: 'PURCHASE_RECEIPT',
+        entityId: id,
+        oldValues: { notes: receipt.notes },
+        newValues: { notes: updated.notes },
+      },
+    });
+
+    broadcastSyncEvent(WsEvent.MATERIAL_UPDATED, {
+      entity: 'PURCHASE_RECEIPT',
+      action: 'UPDATED',
+      timestamp: new Date().toISOString(),
+      data: { receiptId: id, code: receipt.code },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Xóa phiếu nhập kho và hoàn tác tồn kho NVL + Sổ quỹ (nếu NVL trong kho còn đủ để hoàn tác)
+   */
+  async deletePurchaseReceipt(id: string, userId: string) {
+    const receipt = await prisma.purchaseReceipt.findUnique({
+      where: { id },
+      include: {
+        items: { include: { material: true } },
+        financialTransactions: true,
+      },
+    });
+
+    if (!receipt) {
+      throw new Error('Phiếu nhập kho không tồn tại');
+    }
+
+    const now = new Date();
+    const docPrefix = `CTK-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    await prisma.$transaction(async (tx) => {
+      const stockDocCode = await generateSafeCode(tx, 'stockDocument', docPrefix);
+      const doc = await tx.stockDocument.create({
+        data: {
+          code: stockDocCode,
+          type: StockDocumentType.ADJUSTMENT_OUT,
+          referenceType: StockReferenceType.MANUAL,
+          warehouseType: WarehouseType.MATERIAL,
+          issuedById: userId,
+          notes: `Hoàn tác kho do xóa phiếu nhập ${receipt.code}`,
+        },
+      });
+
+      for (const item of receipt.items) {
+        const rows = await tx.$queryRaw<Array<{ quantity: any; avg_cost: any; version: number }>>`
+          SELECT quantity, avg_cost, version
+          FROM material_inventory
+          WHERE material_id = ${item.materialId}
+          FOR UPDATE
+        `;
+        const oldQty = rows.length > 0 ? Number(rows[0].quantity) : 0;
+        const oldAvgCost = rows.length > 0 ? Number(rows[0].avg_cost) : 0;
+        const version = rows.length > 0 ? rows[0].version : 1;
+
+        const inboundQty = Number(item.quantity);
+        const inboundTotal = Number(item.lineTotal);
+
+        if (oldQty < inboundQty) {
+          throw new Error(
+            `Không thể xóa phiếu nhập ${receipt.code} vì nguyên vật liệu "${item.material.name}" đã được xuất sử dụng một phần (Tồn hiện tại: ${oldQty}, Số đã nhập trên phiếu: ${inboundQty}).`
+          );
+        }
+
+        const newQty = Number((oldQty - inboundQty).toFixed(4));
+        let newAvgCost = 0;
+        if (newQty > 0) {
+          const remainingVal = Math.max(0, oldQty * oldAvgCost - inboundTotal);
+          newAvgCost = Math.round((remainingVal / newQty) * 100) / 100;
+        }
+
+        await tx.materialInventory.update({
+          where: { materialId: item.materialId },
+          data: {
+            quantity: newQty,
+            avgCost: newAvgCost,
+            version: version + 1,
+          },
+        });
+
+        await tx.stockDocumentItem.create({
+          data: {
+            documentId: doc.id,
+            materialId: item.materialId,
+            qtyBefore: oldQty,
+            qtyChange: inboundQty,
+            qtyAfter: newQty,
+            unitCost: Number(item.unitPrice),
+            totalCost: inboundTotal,
+          },
+        });
+      }
+
+      await tx.financialTransaction.deleteMany({
+        where: { sourcePurchaseId: id },
+      });
+
+      await tx.purchaseReceipt.delete({ where: { id } });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE_PURCHASE_RECEIPT',
+          entity: 'PURCHASE_RECEIPT',
+          entityId: id,
+          oldValues: { code: receipt.code, totalAmount: Number(receipt.totalAmount) },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.MATERIAL_UPDATED, {
+      entity: 'PURCHASE_RECEIPT',
+      action: 'DELETED',
+      timestamp: new Date().toISOString(),
+      data: { receiptId: id, code: receipt.code },
+    });
+
+    broadcastSyncEvent(WsEvent.FINANCE_UPDATED, {
+      entity: 'FINANCE',
+      action: 'PURCHASE_DELETED',
+      timestamp: new Date().toISOString(),
+      data: { receiptId: id },
+    });
+
+    return { success: true };
   }
 
   // ==========================================

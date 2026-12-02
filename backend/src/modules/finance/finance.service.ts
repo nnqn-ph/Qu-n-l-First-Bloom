@@ -4,6 +4,7 @@ import {
   CreateExpenseCategoryDto,
   UpdateExpenseCategoryDto,
   CreateFinancialTransactionDto,
+  UpdateFinancialTransactionDto,
   TransactionFilterDto,
   ReportFilterDto,
 } from './finance.dto';
@@ -377,6 +378,109 @@ export class FinanceService {
       throw new Error('Phiếu thu/chi không tồn tại');
     }
     return item;
+  }
+
+  /**
+   * Sửa phiếu thu/chi nhập tay thủ công
+   */
+  async updateManualTransaction(id: string, dto: UpdateFinancialTransactionDto, userId: string) {
+    const existing = await prisma.financialTransaction.findUnique({ where: { id } });
+    if (!existing) {
+      throw new Error('Phiếu thu/chi không tồn tại');
+    }
+
+    if (existing.sourceOrderId || existing.sourcePurchaseId || existing.paymentId) {
+      throw new Error(
+        'Phiếu này được sinh tự động từ Đơn hàng hoặc Phiếu nhập kho. Vui lòng chỉnh sửa ở đơn hàng hoặc phiếu nhập tương ứng để đảm bảo khớp sổ.'
+      );
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const result = await tx.financialTransaction.update({
+        where: { id },
+        data: {
+          flowType: dto.flowType !== undefined ? dto.flowType : undefined,
+          categoryId: dto.categoryId !== undefined ? dto.categoryId : undefined,
+          paymentMethod: dto.paymentMethod !== undefined ? dto.paymentMethod : undefined,
+          amount: dto.amount !== undefined ? dto.amount : undefined,
+          transactionDate: dto.transactionDate ? new Date(dto.transactionDate) : undefined,
+          description: dto.description !== undefined ? dto.description.trim() : undefined,
+        },
+        include: {
+          category: true,
+          performedBy: { select: { id: true, fullName: true, username: true } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'UPDATE_FINANCIAL_TRANSACTION',
+          entity: 'FinancialTransaction',
+          entityId: id,
+          oldValues: {
+            amount: Number(existing.amount),
+            description: existing.description,
+            flowType: existing.flowType,
+          },
+          newValues: {
+            amount: Number(result.amount),
+            description: result.description,
+            flowType: result.flowType,
+          },
+        },
+      });
+
+      return result;
+    });
+
+    broadcastSyncEvent(WsEvent.FINANCE_UPDATED, {
+      entity: 'FINANCIAL_TRANSACTION',
+      action: 'UPDATED',
+      timestamp: new Date().toISOString(),
+      data: updated,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Xóa phiếu thu/chi nhập tay thủ công
+   */
+  async deleteManualTransaction(id: string, userId: string) {
+    const existing = await prisma.financialTransaction.findUnique({ where: { id } });
+    if (!existing) {
+      throw new Error('Phiếu thu/chi không tồn tại');
+    }
+
+    if (existing.sourceOrderId || existing.sourcePurchaseId || existing.paymentId) {
+      throw new Error(
+        'Phiếu này được sinh tự động từ Đơn hàng hoặc Phiếu nhập kho. Vui lòng xóa/hủy từ đơn hàng hoặc phiếu nhập kho gốc.'
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.financialTransaction.delete({ where: { id } });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE_FINANCIAL_TRANSACTION',
+          entity: 'FinancialTransaction',
+          entityId: id,
+          oldValues: { code: existing.code, amount: Number(existing.amount), description: existing.description },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.FINANCE_UPDATED, {
+      entity: 'FINANCIAL_TRANSACTION',
+      action: 'DELETED',
+      timestamp: new Date().toISOString(),
+      data: { id },
+    });
+
+    return { success: true };
   }
 
   // ==========================================

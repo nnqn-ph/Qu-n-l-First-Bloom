@@ -16,8 +16,11 @@ import {
   X,
   AlertCircle,
   Eye,
+  Edit3,
+  Trash2,
   Check,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface ProductionOrderItem {
   id: string;
@@ -90,6 +93,12 @@ export function ProductionPage() {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [editingOrder, setEditingOrder] = useState<ProductionOrderItem | ProductionOrderDetail | null>(null);
+  const [editForm, setEditForm] = useState({ plannedQuantity: 1, notes: '' });
+  const [editError, setEditError] = useState<string | null>(null);
+  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<ProductionOrderItem | ProductionOrderDetail | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Create Form state
   const [createForm, setCreateForm] = useState({
@@ -224,6 +233,67 @@ export function ProductionPage() {
       alert(err.response?.data?.message || err.message || 'Lỗi khi hủy lệnh sản xuất');
     },
   });
+
+  const updateProductionMutation = useMutation({
+    mutationFn: async ({ id, payload }: { id: string; payload: { plannedQuantity?: number; notes?: string | null } }) => {
+      return api.patch(`/production/${id}`, payload);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['production-orders'] });
+      queryClient.invalidateQueries({ queryKey: ['production-order-detail'] });
+      setEditingOrder(null);
+      setEditError(null);
+    },
+    onError: (err: any) => {
+      setEditError(err.response?.data?.message || err.message || 'Lỗi khi cập nhật lệnh sản xuất');
+    },
+  });
+
+  const deleteProductionMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return api.delete(`/production/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['production-orders'] });
+      if (selectedOrderId === confirmDeleteOrder?.id) {
+        setSelectedOrderId(null);
+      }
+      setConfirmDeleteOrder(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || err.message || 'Không thể xóa lệnh sản xuất');
+    },
+  });
+
+  const handleOpenEditModal = (order: ProductionOrderItem | ProductionOrderDetail) => {
+    setEditingOrder(order);
+    setEditForm({
+      plannedQuantity: order.plannedQuantity,
+      notes: order.notes || '',
+    });
+    setEditError(null);
+  };
+
+  const handleSubmitEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder) return;
+    setEditError(null);
+
+    const canEditQty = editingOrder.status === 'PLANNED' || editingOrder.status === 'DRAFT';
+    if (canEditQty && (!editForm.plannedQuantity || editForm.plannedQuantity <= 0)) {
+      setEditError('Số lượng kế hoạch phải lớn hơn 0');
+      return;
+    }
+
+    updateProductionMutation.mutate({
+      id: editingOrder.id,
+      payload: {
+        ...(canEditQty ? { plannedQuantity: Number(editForm.plannedQuantity) } : {}),
+        notes: editForm.notes.trim() || null,
+      },
+    });
+  };
 
   // Helpers
   const resetCreateForm = () => {
@@ -534,13 +604,36 @@ export function ProductionPage() {
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
-                        <button
-                          onClick={() => setSelectedOrderId(o.id)}
-                          className="px-3 py-1.5 rounded-xl border border-sage-300 hover:bg-cream-100 text-forest-700 text-xs font-medium inline-flex items-center gap-1 transition"
-                        >
-                          <Eye className="w-3.5 h-3.5 text-sage-600" />
-                          Xem chi tiết
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => setSelectedOrderId(o.id)}
+                            className="px-3 py-1.5 rounded-xl border border-sage-300 hover:bg-cream-100 text-forest-700 text-xs font-medium inline-flex items-center gap-1 transition"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-sage-600" />
+                            Xem
+                          </button>
+                          {isAdmin && o.status !== 'CANCELLED' && (
+                            <button
+                              onClick={() => handleOpenEditModal(o)}
+                              className="p-1.5 rounded-xl border border-sage-200 hover:bg-cream-100 text-forest-600 transition"
+                              title="Sửa lệnh sản xuất"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isAdmin && (o.status === 'DRAFT' || o.status === 'PLANNED' || o.status === 'CANCELLED') && (
+                            <button
+                              onClick={() => {
+                                setDeleteError(null);
+                                setConfirmDeleteOrder(o);
+                              }}
+                              className="p-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
+                              title="Xóa lệnh sản xuất"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -645,6 +738,31 @@ export function ProductionPage() {
                         className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-semibold transition"
                       >
                         Hủy lệnh
+                      </button>
+                    )}
+
+                    {orderDetail.status !== 'CANCELLED' && (
+                      <button
+                        onClick={() => handleOpenEditModal(orderDetail)}
+                        className="px-3 py-2 bg-white border border-sage-300 hover:bg-cream-100 text-forest-800 rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Sửa
+                      </button>
+                    )}
+
+                    {(orderDetail.status === 'DRAFT' ||
+                      orderDetail.status === 'PLANNED' ||
+                      orderDetail.status === 'CANCELLED') && (
+                      <button
+                        onClick={() => {
+                          setDeleteError(null);
+                          setConfirmDeleteOrder(orderDetail);
+                        }}
+                        className="px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Xóa lệnh
                       </button>
                     )}
                   </div>
@@ -1043,6 +1161,116 @@ export function ProductionPage() {
           </div>
         </div>
       )}
+
+      {/* Edit Production Order Modal */}
+      {editingOrder && (
+        <div className="fixed inset-0 bg-forest-950/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl border border-sage-200 shadow-xl w-full max-w-md">
+            <div className="p-6 border-b border-sage-200 flex items-center justify-between">
+              <div>
+                <h3 className="font-serif font-bold text-lg text-forest-900">
+                  Sửa Lệnh Sản Xuất {editingOrder.code}
+                </h3>
+                <p className="text-xs text-forest-500">
+                  Sản phẩm: {editingOrder.product.name}
+                </p>
+              </div>
+              <button
+                onClick={() => setEditingOrder(null)}
+                className="p-2 text-forest-400 hover:text-forest-700 rounded-xl hover:bg-cream-100 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitEdit} className="p-6 space-y-4">
+              {editError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{editError}</span>
+                </div>
+              )}
+
+              {(editingOrder.status === 'PLANNED' || editingOrder.status === 'DRAFT') ? (
+                <div>
+                  <label className="block text-xs font-semibold text-forest-700 mb-1">
+                    Số lượng kế hoạch (cái / bó) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={editForm.plannedQuantity}
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, plannedQuantity: parseInt(e.target.value) || 0 })
+                    }
+                    className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm font-bold text-forest-900"
+                    required
+                  />
+                  <p className="text-[11px] text-forest-500 mt-1">
+                    Định mức nguyên liệu dự kiến sẽ tự động tính lại theo số lượng mới.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">
+                  Lệnh đã xuất kho/hoàn thành nên chỉ có thể chỉnh sửa ghi chú sản xuất.
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-forest-700 mb-1">
+                  Ghi chú sản xuất
+                </label>
+                <textarea
+                  rows={3}
+                  value={editForm.notes}
+                  onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                  placeholder="Ghi chú kỹ thuật, yêu cầu cho thợ..."
+                  className="w-full px-3 py-2 bg-cream-50 border border-sage-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-sage-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrder(null)}
+                  className="px-4 py-2 rounded-xl border border-sage-300 text-forest-700 hover:bg-cream-100 font-medium text-sm transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={updateProductionMutation.isPending}
+                  className="px-5 py-2 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-medium text-sm transition shadow-sm disabled:opacity-50"
+                >
+                  {updateProductionMutation.isPending ? 'Đang lưu...' : 'Lưu thay đổi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={!!confirmDeleteOrder}
+        title="Xác nhận xóa lệnh sản xuất"
+        message={
+          confirmDeleteOrder
+            ? `Bạn có chắc chắn muốn xóa lệnh sản xuất ${confirmDeleteOrder.code} (${confirmDeleteOrder.product.name})?`
+            : ''
+        }
+        isLoading={deleteProductionMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (confirmDeleteOrder) {
+            deleteProductionMutation.mutate(confirmDeleteOrder.id);
+          }
+        }}
+        onCancel={() => {
+          setConfirmDeleteOrder(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 }

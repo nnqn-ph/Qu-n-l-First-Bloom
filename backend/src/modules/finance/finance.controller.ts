@@ -4,6 +4,7 @@ import {
   createExpenseCategorySchema,
   updateExpenseCategorySchema,
   createFinancialTransactionSchema,
+  updateFinancialTransactionSchema,
   transactionFilterSchema,
   reportFilterSchema,
 } from './finance.dto';
@@ -80,6 +81,25 @@ export class FinanceController {
       const parsed = createFinancialTransactionSchema.parse(req.body);
       const transaction = await financeService.createManualTransaction(parsed, req.user!.id);
       return sendSuccess(res, transaction, 'Lập phiếu thu/chi thành công', 201);
+    } catch (error: any) {
+      return sendError(res, error.message, 400);
+    }
+  }
+
+  async updateTransaction(req: Request, res: Response) {
+    try {
+      const parsed = updateFinancialTransactionSchema.parse(req.body);
+      const transaction = await financeService.updateManualTransaction(req.params.id, parsed, req.user!.id);
+      return sendSuccess(res, transaction, 'Cập nhật phiếu thu/chi thành công');
+    } catch (error: any) {
+      return sendError(res, error.message, 400);
+    }
+  }
+
+  async deleteTransaction(req: Request, res: Response) {
+    try {
+      await financeService.deleteManualTransaction(req.params.id, req.user!.id);
+      return sendSuccess(res, null, 'Đã xóa phiếu thu/chi thành công');
     } catch (error: any) {
       return sendError(res, error.message, 400);
     }

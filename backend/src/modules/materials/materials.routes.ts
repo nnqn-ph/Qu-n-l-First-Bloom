@@ -37,6 +37,8 @@ purchaseReceiptsRouter.use(authenticate, requireRole('ADMIN'));
 purchaseReceiptsRouter.get('/', (req, res) => materialsController.getPurchaseReceipts(req, res));
 purchaseReceiptsRouter.get('/:id', (req, res) => materialsController.getPurchaseReceiptById(req, res));
 purchaseReceiptsRouter.post('/', (req, res) => materialsController.createPurchaseReceipt(req, res));
+purchaseReceiptsRouter.put('/:id', (req, res) => materialsController.updatePurchaseReceipt(req, res));
+purchaseReceiptsRouter.delete('/:id', (req, res) => materialsController.deletePurchaseReceipt(req, res));
 
 // 5. Router Sổ cái & Kiểm kê kho NVL
 export const materialInventoryRouter = Router();

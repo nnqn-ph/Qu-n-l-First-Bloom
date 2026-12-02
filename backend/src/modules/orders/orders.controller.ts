@@ -12,6 +12,7 @@ import {
   createCustomerSchema,
   updateCustomerSchema,
   createOrderSchema,
+  updateOrderSchema,
   updateOrderStatusSchema,
   addPaymentSchema,
   orderFilterSchema,
@@ -62,6 +63,15 @@ export class OrdersController {
     }
   }
 
+  async deleteCustomer(req: Request, res: Response) {
+    try {
+      await ordersService.deleteCustomer(req.params.id, req.user!.id);
+      return sendSuccess(res, null, 'Đã xóa khách hàng thành công');
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
+    }
+  }
+
   // ==========================================
   // 2. ĐƠN HÀNG (ORDERS)
   // ==========================================
@@ -92,6 +102,25 @@ export class OrdersController {
       const parsed = createOrderSchema.parse(req.body);
       const order = await ordersService.createOrder(parsed, req.user!.id);
       return sendSuccess(res, order, 'Tạo đơn hàng thành công', 201);
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
+    }
+  }
+
+  async updateOrder(req: Request, res: Response) {
+    try {
+      const parsed = updateOrderSchema.parse(req.body);
+      const order = await ordersService.updateOrder(req.params.id, parsed, req.user!.id);
+      return sendSuccess(res, order, 'Cập nhật thông tin đơn hàng thành công');
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
+    }
+  }
+
+  async deleteOrder(req: Request, res: Response) {
+    try {
+      await ordersService.deleteOrder(req.params.id, req.user!.id);
+      return sendSuccess(res, null, 'Đã xóa đơn hàng thành công');
     } catch (error: any) {
       return sendError(res, getErrorMessage(error), 400);
     }

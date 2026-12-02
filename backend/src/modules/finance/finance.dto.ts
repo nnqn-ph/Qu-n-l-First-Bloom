@@ -34,6 +34,8 @@ export const createFinancialTransactionSchema = z.object({
   description: z.string().min(2, 'Diễn giải tối thiểu 2 ký tự').max(500),
 });
 
+export const updateFinancialTransactionSchema = createFinancialTransactionSchema.partial();
+
 export const transactionFilterSchema = z.object({
   flowType: z.nativeEnum(CashFlowType).optional(),
   categoryId: z.string().optional(),
@@ -58,5 +60,6 @@ export const reportFilterSchema = z.object({
 export type CreateExpenseCategoryDto = z.infer<typeof createExpenseCategorySchema>;
 export type UpdateExpenseCategoryDto = z.infer<typeof updateExpenseCategorySchema>;
 export type CreateFinancialTransactionDto = z.infer<typeof createFinancialTransactionSchema>;
+export type UpdateFinancialTransactionDto = z.infer<typeof updateFinancialTransactionSchema>;
 export type TransactionFilterDto = z.infer<typeof transactionFilterSchema>;
 export type ReportFilterDto = z.infer<typeof reportFilterSchema>;

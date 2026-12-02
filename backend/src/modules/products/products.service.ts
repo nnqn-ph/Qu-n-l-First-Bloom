@@ -6,6 +6,7 @@ import {
   UpdateProductDto,
   ProductFilterDto,
   CreateRecipeDto,
+  UpdateRecipeDto,
   SimulateRecipeCostDto,
   RecipeItemDto,
 } from './products.dto';
@@ -1222,6 +1223,154 @@ export class ProductsService {
     });
 
     return { success: true, message: `Đã thiết lập công thức v${recipe.version} làm công thức chuẩn` };
+  }
+
+  /**
+   * Sửa công thức định mức BOM (tên, ghi chú, thành phần nguyên liệu/BTP)
+   */
+  async updateRecipe(id: string, dto: UpdateRecipeDto, userId: string) {
+    const existing = await prisma.recipe.findUnique({
+      where: { id },
+      include: { product: true, items: true },
+    });
+
+    if (!existing) {
+      throw new Error('Công thức định mức không tồn tại');
+    }
+
+    let bomCalc: Awaited<ReturnType<ProductsService['computeItemsCost']>> | null = null;
+    if (dto.items) {
+      for (const item of dto.items) {
+        if (item.itemType === RecipeItemType.SUB_PRODUCT && item.subProductId) {
+          if (item.subProductId === existing.productId) {
+            throw new Error('Không thể thêm chính sản phẩm này làm bán thành phẩm của chính nó!');
+          }
+          const cycle = await this.detectBomCycle(existing.productId, item.subProductId);
+          if (cycle) {
+            throw new Error('Phát hiện chu trình lặp vô hạn trong công thức định mức (BOM Cycle Detected)');
+          }
+        }
+      }
+      bomCalc = await this.computeItemsCost(dto.items);
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      if (dto.isActive) {
+        await tx.recipe.updateMany({
+          where: { productId: existing.productId, id: { not: id } },
+          data: { isActive: false },
+        });
+      }
+
+      await tx.recipe.update({
+        where: { id },
+        data: {
+          name: dto.name !== undefined ? dto.name.trim() : undefined,
+          notes: dto.notes !== undefined ? dto.notes?.trim() || null : undefined,
+          isActive: dto.isActive !== undefined ? dto.isActive : undefined,
+          expectedCost: bomCalc ? bomCalc.totalExpectedCost : undefined,
+        },
+      });
+
+      if (bomCalc) {
+        await tx.recipeItem.deleteMany({ where: { recipeId: id } });
+        for (const calcItem of bomCalc.calculatedItems) {
+          await tx.recipeItem.create({
+            data: {
+              recipeId: id,
+              itemType: calcItem.itemType,
+              materialId: calcItem.materialId || null,
+              subProductId: calcItem.subProductId || null,
+              quantity: calcItem.quantity,
+              lossRate: calcItem.lossRate,
+              snapshotCost: calcItem.unitCost,
+            },
+          });
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'UPDATE_RECIPE',
+          entity: 'RECIPE',
+          entityId: id,
+          oldValues: { name: existing.name, expectedCost: Number(existing.expectedCost) },
+          newValues: {
+            name: dto.name ?? existing.name,
+            expectedCost: bomCalc ? bomCalc.totalExpectedCost : Number(existing.expectedCost),
+          },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.RECIPE_UPDATED, {
+      entity: 'RECIPE',
+      action: 'UPDATED',
+      timestamp: new Date().toISOString(),
+      data: { recipeId: id, productId: existing.productId },
+    });
+
+    return this.getRecipeById(id);
+  }
+
+  /**
+   * Xóa công thức định mức BOM (nếu chưa gắn với lệnh sản xuất nào)
+   */
+  async deleteRecipe(id: string, userId: string) {
+    const recipe = await prisma.recipe.findUnique({
+      where: { id },
+      include: {
+        _count: { select: { productionOrders: true } },
+      },
+    });
+
+    if (!recipe) {
+      throw new Error('Công thức định mức không tồn tại');
+    }
+
+    if (recipe._count.productionOrders > 0) {
+      throw new Error(
+        `Không thể xóa công thức này vì đang được sử dụng trong ${recipe._count.productionOrders} lệnh sản xuất. Bạn có thể sửa nội dung công thức hoặc tạo phiên bản mới.`
+      );
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.recipe.delete({ where: { id } });
+
+      // Nếu công thức vừa xóa là công thức chuẩn (isActive) và sản phẩm còn phiên bản khác, kích hoạt bản mới nhất
+      if (recipe.isActive) {
+        const latestOther = await tx.recipe.findFirst({
+          where: { productId: recipe.productId },
+          orderBy: { version: 'desc' },
+        });
+        if (latestOther) {
+          await tx.recipe.update({
+            where: { id: latestOther.id },
+            data: { isActive: true },
+          });
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE_RECIPE',
+          entity: 'RECIPE',
+          entityId: id,
+          oldValues: { productId: recipe.productId, name: recipe.name, version: recipe.version },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.RECIPE_UPDATED, {
+      entity: 'RECIPE',
+      action: 'DELETED',
+      timestamp: new Date().toISOString(),
+      data: { recipeId: id, productId: recipe.productId },
+    });
+
+    return { success: true };
   }
 }
 

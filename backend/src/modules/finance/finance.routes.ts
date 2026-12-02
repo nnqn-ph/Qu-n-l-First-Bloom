@@ -55,6 +55,16 @@ router.post(
   financeController.createTransaction.bind(financeController)
 );
 
+router.patch(
+  '/finance/transactions/:id',
+  financeController.updateTransaction.bind(financeController)
+);
+
+router.delete(
+  '/finance/transactions/:id',
+  financeController.deleteTransaction.bind(financeController)
+);
+
 // ==========================================
 // 3. BÁO CÁO DOANH THU & LỢI NHUẬN (P&L)
 // ==========================================

@@ -15,6 +15,7 @@ import {
   updateProductSchema,
   productFilterSchema,
   createRecipeSchema,
+  updateRecipeSchema,
   simulateRecipeCostSchema,
 } from './products.dto';
 import { sendSuccess, sendError } from '../../common/response';
@@ -169,6 +170,25 @@ export class ProductsController {
       return sendSuccess(res, result, result.message);
     } catch (error: any) {
       return sendError(res, error.message, 400);
+    }
+  }
+
+  async updateRecipe(req: Request, res: Response) {
+    try {
+      const parsed = updateRecipeSchema.parse(req.body);
+      const recipe = await productsService.updateRecipe(req.params.id, parsed, req.user!.id);
+      return sendSuccess(res, recipe, 'Cập nhật công thức định mức BOM thành công');
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
+    }
+  }
+
+  async deleteRecipe(req: Request, res: Response) {
+    try {
+      await productsService.deleteRecipe(req.params.id, req.user!.id);
+      return sendSuccess(res, null, 'Đã xóa công thức định mức BOM thành công');
+    } catch (error: any) {
+      return sendError(res, getErrorMessage(error), 400);
     }
   }
 }

@@ -11,10 +11,12 @@ import {
   ShoppingBag,
   DollarSign,
   Edit3,
+  Trash2,
   X,
   AlertCircle,
   Eye,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/common/ConfirmModal';
 
 interface CustomerItem {
   id: string;
@@ -46,6 +48,8 @@ export function CustomersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
+  const [deletingCustomer, setDeletingCustomer] = useState<CustomerItem | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -109,6 +113,23 @@ export function CustomersPage() {
     },
     onError: (err: any) => {
       setFormError(err.response?.data?.message || err.message || 'Lỗi khi cập nhật khách hàng');
+    },
+  });
+
+  const deleteCustomerMutation = useMutation({
+    mutationFn: async (id: string) => {
+      return api.delete(`/customers/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['customers'] });
+      if (selectedCustomerId === deletingCustomer?.id) {
+        setSelectedCustomerId(null);
+      }
+      setDeletingCustomer(null);
+      setDeleteError(null);
+    },
+    onError: (err: any) => {
+      setDeleteError(err.response?.data?.message || err.message || 'Không thể xóa khách hàng');
     },
   });
 
@@ -322,6 +343,16 @@ export function CustomersPage() {
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
+                        <button
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeletingCustomer(c);
+                          }}
+                          className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition"
+                          title="Xóa khách hàng"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -520,6 +551,27 @@ export function CustomersPage() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={!!deletingCustomer}
+        title="Xác nhận xóa khách hàng"
+        message={
+          deletingCustomer
+            ? `Bạn có chắc chắn muốn xóa khách hàng "${deletingCustomer.fullName}" (${deletingCustomer.phone})?`
+            : ''
+        }
+        isLoading={deleteCustomerMutation.isPending}
+        errorMessage={deleteError}
+        onConfirm={() => {
+          if (deletingCustomer) {
+            deleteCustomerMutation.mutate(deletingCustomer.id);
+          }
+        }}
+        onCancel={() => {
+          setDeletingCustomer(null);
+          setDeleteError(null);
+        }}
+      />
     </div>
   );
 }

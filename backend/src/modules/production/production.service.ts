@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma';
 import {
   CreateProductionOrderDto,
+  UpdateProductionOrderDto,
   CheckMaterialAvailabilityDto,
   CompleteProductionDto,
   AdjustProductStockDto,
@@ -1129,6 +1130,118 @@ export class ProductionService {
           notes: doc.notes,
         }))
     );
+  }
+
+  /**
+   * Sửa lệnh sản xuất (khi đang ở trạng thái DRAFT hoặc PLANNED)
+   */
+  async updateProductionOrder(id: string, dto: UpdateProductionOrderDto, userId: string) {
+    const order = await prisma.productionOrder.findUnique({
+      where: { id },
+      include: { recipe: { include: { items: true } } },
+    });
+
+    if (!order) {
+      throw new Error('Lệnh sản xuất không tồn tại');
+    }
+
+    if (order.status !== ProductionStatus.PLANNED && order.status !== ProductionStatus.DRAFT) {
+      throw new Error('Chỉ có thể chỉnh sửa lệnh sản xuất khi chưa xuất kho nguyên vật liệu (trạng thái PLANNED / DRAFT)');
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.productionOrder.update({
+        where: { id },
+        data: {
+          plannedQuantity: dto.plannedQuantity !== undefined ? dto.plannedQuantity : undefined,
+          notes: dto.notes !== undefined ? dto.notes : undefined,
+        },
+      });
+
+      if (dto.plannedQuantity !== undefined) {
+        await tx.productionConsumption.deleteMany({ where: { productionOrderId: id } });
+        for (const item of order.recipe.items) {
+          const baseQty = Number(item.quantity);
+          const lossRate = Number(item.lossRate);
+          const effectivePerUnit = baseQty * (1 + lossRate / 100);
+          const plannedTotal = Number((effectivePerUnit * dto.plannedQuantity).toFixed(4));
+
+          await tx.productionConsumption.create({
+            data: {
+              productionOrderId: id,
+              itemType: item.itemType,
+              materialId: item.materialId,
+              subProductId: item.subProductId,
+              plannedQuantity: plannedTotal,
+              actualQuantity: 0,
+              unitCostSnapshot: item.snapshotCost,
+              totalCost: 0,
+            },
+          });
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'UPDATE_PRODUCTION_ORDER',
+          entity: 'PRODUCTION_ORDER',
+          entityId: id,
+          oldValues: { plannedQuantity: Number(order.plannedQuantity), notes: order.notes },
+          newValues: { plannedQuantity: dto.plannedQuantity ?? Number(order.plannedQuantity), notes: dto.notes },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.PRODUCTION_STATUS_CHANGED, {
+      entity: 'PRODUCTION_ORDER',
+      action: 'UPDATED',
+      timestamp: new Date().toISOString(),
+      data: { orderId: id, code: order.code },
+    });
+
+    return this.getProductionOrderById(id);
+  }
+
+  /**
+   * Xóa lệnh sản xuất (khi chưa xuất kho / hoặc đã hủy)
+   */
+  async deleteProductionOrder(id: string, userId: string) {
+    const order = await prisma.productionOrder.findUnique({ where: { id } });
+    if (!order) {
+      throw new Error('Lệnh sản xuất không tồn tại');
+    }
+
+    if (order.status === ProductionStatus.IN_PROGRESS) {
+      throw new Error('Lệnh sản xuất đang chạy (đã trừ nguyên liệu). Vui lòng bấm Hủy lệnh để hoàn trả nguyên liệu vào kho trước khi xóa.');
+    }
+
+    if (order.status === ProductionStatus.COMPLETED) {
+      throw new Error('Không thể xóa lệnh sản xuất đã hoàn thành nhập kho thành phẩm.');
+    }
+
+    await prisma.$transaction(async (tx: any) => {
+      await tx.productionOrder.delete({ where: { id } });
+
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'DELETE_PRODUCTION_ORDER',
+          entity: 'PRODUCTION_ORDER',
+          entityId: id,
+          oldValues: { code: order.code, status: order.status },
+        },
+      });
+    });
+
+    broadcastSyncEvent(WsEvent.PRODUCTION_STATUS_CHANGED, {
+      entity: 'PRODUCTION_ORDER',
+      action: 'DELETED',
+      timestamp: new Date().toISOString(),
+      data: { orderId: id, code: order.code },
+    });
+
+    return { success: true };
   }
 }
 
